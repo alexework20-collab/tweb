@@ -1,51 +1,158 @@
 /*
- * demo-gifts.js v2 — ДЕМО коллекционные подарки для форка Telegram Web K (tweb).
- * Только визуализация, настоящими подарками Telegram не являются.
+ * demo-gifts.js v3 — визуальные коллекционные подарки для форка Telegram Web K (tweb).
+ * Только визуализация: настоящими подарками Telegram они не являются.
  *
- *  - пункт «Подарок (демо)» в меню скрепки (как в настоящем Telegram)
- *  - каталог, окно подарка с таблицей (модель, узор, фон, количество, ценность)
- *  - в чат уходит текст:  Подарок: Aurora Fox #1234 · демо
- *    а в форке он превращается в карточку подарка
+ *  - пункт «Подарить подарок» в профиле (и «Подарок» в меню скрепки)
+ *  - каталог, окно подарка (модель, узор, фон, количество)
+ *  - в чат уходит текст:  Подарок: Plush Frog #324 · демо
+ *    а в форке он показывается карточкой подарка, как в Telegram
  */
 (function () {
   'use strict';
   if (window.__demoGifts) return;
   window.__demoGifts = true;
 
-  /* ---------- данные ---------- */
+  /* ---------- рисунки моделей (SVG 100x100) ---------- */
+  var DRAW = {
+    frog: function (F, a, b) {
+      return `<ellipse cx="34" cy="86" rx="13" ry="8" fill="${F}" transform="rotate(-18 34 86)"/>
+<ellipse cx="68" cy="85" rx="13" ry="8" fill="${F}" transform="rotate(18 68 85)"/>
+<ellipse cx="50" cy="66" rx="25" ry="22" fill="${F}"/>
+<ellipse cx="50" cy="70" rx="15" ry="13" fill="#fff" opacity=".28"/>
+<path d="M30 58 Q38 74 52 72" stroke="${F}" stroke-width="8" stroke-linecap="round" fill="none"/>
+<path d="M72 58 Q64 74 50 72" stroke="${F}" stroke-width="8" stroke-linecap="round" fill="none"/>
+<path d="M50 83 C30 69 38 55 50 62 C62 55 70 69 50 83Z" fill="#ff5fa2"/>
+<path d="M42 62 Q44 58 48 61" stroke="#fff" stroke-opacity=".7" stroke-width="2" fill="none" stroke-linecap="round"/>
+<ellipse cx="50" cy="36" rx="28" ry="21" fill="${F}"/>
+<circle cx="37" cy="27" r="9" fill="#fff"/><circle cx="63" cy="27" r="9" fill="#fff"/>
+<circle cx="38" cy="28" r="4.6" fill="#241238"/><circle cx="62" cy="28" r="4.6" fill="#241238"/>
+<circle cx="39.6" cy="26.2" r="1.6" fill="#fff"/><circle cx="63.6" cy="26.2" r="1.6" fill="#fff"/>
+<path d="M35 44 Q50 53 65 44" stroke="#2a0f35" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+<ellipse cx="40" cy="17" rx="11" ry="4" fill="#fff" opacity=".28"/>`;
+    },
+    cap: function (F, a, b) {
+      return `<path d="M16 64 C16 32 42 20 62 28 C80 35 86 52 86 64Z" fill="${F}"/>
+<path d="M58 62 C74 56 96 58 98 69 C82 72 66 70 56 67Z" fill="${b}"/>
+<path d="M16 64 H86 V70 H16Z" fill="${b}" opacity=".45"/>
+<circle cx="52" cy="24" r="3.4" fill="${b}"/>
+<path d="M40 28 C38 40 38 52 40 64" stroke="#fff" stroke-opacity=".3" stroke-width="1.6" fill="none"/>
+<path d="M66 32 C68 42 68 54 66 64" stroke="#fff" stroke-opacity=".3" stroke-width="1.6" fill="none"/>
+<ellipse cx="32" cy="42" rx="9" ry="5" fill="#fff" opacity=".28" transform="rotate(-30 32 42)"/>
+<path d="M52 40 L54 45.5 L60 46 L55.4 49.8 L57 55.5 L52 52.4 L47 55.5 L48.6 49.8 L44 46 L50 45.5Z" fill="#fff" opacity=".92"/>`;
+    },
+    locket: function (F, a, b) {
+      return `<path d="M43 22 Q50 6 57 22" stroke="#f3e2a9" stroke-width="3.2" fill="none" stroke-linecap="round"/>
+<path d="M50 92 C10 63 14 24 40 26 C46 27 49 31 50 34 C51 31 54 27 60 26 C86 24 90 63 50 92Z" fill="${F}"/>
+<path d="M50 82 C22 60 25 34 41 36 C46 37 49 40 50 43 C51 40 54 37 59 36 C75 34 78 60 50 82Z" fill="#fff" opacity=".35"/>
+<path d="M50 76 C31 60 34 44 44 45 C48 46 50 49 50 51 C50 49 52 46 56 45 C66 44 69 60 50 76Z" fill="${b}"/>
+<path d="M50 56 L52 61 L57 62 L53 65 L54 70 L50 67 L46 70 L47 65 L43 62 L48 61Z" fill="#fff" opacity=".85"/>
+<ellipse cx="32" cy="40" rx="6" ry="12" fill="#fff" opacity=".35" transform="rotate(25 32 40)"/>`;
+    },
+    ring: function (F, a, b) {
+      return `<ellipse cx="50" cy="68" rx="29" ry="24" fill="none" stroke="${F}" stroke-width="11"/>
+<ellipse cx="50" cy="66" rx="29" ry="24" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="2.5"/>
+<rect x="28" y="16" width="44" height="32" rx="7" fill="${F}"/>
+<rect x="33" y="21" width="34" height="22" rx="4" fill="${b}" opacity=".55"/>
+<path d="M40 34 L60 34 L50 26Z" fill="#fff" opacity=".88"/>
+<rect x="31" y="19" width="14" height="4" rx="2" fill="#fff" opacity=".4"/>`;
+    },
+    cigar: function (F, a, b) {
+      return `<g transform="rotate(28 50 52)">
+<rect x="10" y="42" width="82" height="20" rx="10" fill="${F}"/>
+<rect x="62" y="42" width="12" height="20" fill="#e9c65b"/>
+<rect x="62" y="48" width="12" height="2" fill="#fff" opacity=".45"/>
+<ellipse cx="14" cy="52" rx="4.5" ry="9" fill="#d9d5cf"/>
+<rect x="18" y="44" width="40" height="4" rx="2" fill="#fff" opacity=".2"/>
+</g>
+<path d="M20 30 C12 22 27 16 18 6" stroke="#fff" stroke-opacity=".55" stroke-width="3" fill="none" stroke-linecap="round"/>`;
+    },
+    plum: function (F, a, b) {
+      return `<circle cx="50" cy="58" r="31" fill="${F}"/>
+<path d="M50 28 C42 52 44 70 50 88" stroke="${b}" stroke-opacity=".5" stroke-width="2.4" fill="none"/>
+<path d="M52 28 C58 14 74 12 80 18 C74 30 62 32 52 28Z" fill="#5cc26e"/>
+<path d="M50 30 L48 19" stroke="#6b4a2b" stroke-width="3" stroke-linecap="round"/>
+<ellipse cx="36" cy="46" rx="8" ry="13" fill="#fff" opacity=".35" transform="rotate(20 36 46)"/>`;
+    },
+    globe: function (F, a, b) {
+      return `<circle cx="50" cy="46" r="32" fill="#bfe3ff" fill-opacity=".38" stroke="#fff" stroke-opacity=".75" stroke-width="2"/>
+<path d="M50 22 L38 50 H62Z" fill="#2fa862"/><path d="M50 34 L34 62 H66Z" fill="#27944f"/>
+<rect x="47" y="62" width="6" height="9" fill="#6b4a2b"/>
+<ellipse cx="50" cy="73" rx="26" ry="5" fill="#fff"/>
+<circle cx="30" cy="34" r="1.8" fill="#fff"/><circle cx="68" cy="40" r="1.8" fill="#fff"/><circle cx="60" cy="24" r="1.5" fill="#fff"/><circle cx="38" cy="58" r="1.5" fill="#fff"/>
+<path d="M22 92 L28 76 H72 L78 92Z" fill="${F}"/>
+<path d="M30 30 Q36 20 48 17" stroke="#fff" stroke-width="3" stroke-opacity=".75" fill="none" stroke-linecap="round"/>`;
+    },
+    perfume: function (F, a, b) {
+      return `<rect x="40" y="8" width="20" height="16" rx="4" fill="#e8d28f"/>
+<rect x="44" y="24" width="12" height="8" fill="#c9ced6"/>
+<rect x="22" y="32" width="56" height="58" rx="9" fill="${F}"/>
+<rect x="33" y="50" width="34" height="24" rx="3" fill="#fff" opacity=".88"/>
+<rect x="38" y="56" width="24" height="3" rx="1.5" fill="${b}"/>
+<rect x="42" y="63" width="16" height="2.5" rx="1.2" fill="${b}" opacity=".6"/>
+<rect x="27" y="38" width="6" height="46" rx="3" fill="#fff" opacity=".3"/>`;
+    },
+    cake: function (F, a, b) {
+      return `<ellipse cx="50" cy="86" rx="40" ry="7" fill="#eef2f7"/><ellipse cx="50" cy="84" rx="34" ry="5" fill="#fff"/>
+<rect x="18" y="56" width="64" height="28" rx="7" fill="${F}"/>
+<path d="M18 62 Q26 72 34 62 Q42 72 50 62 Q58 72 66 62 Q74 72 82 62 V58 H18Z" fill="#fff"/>
+<rect x="30" y="38" width="40" height="20" rx="6" fill="${F}"/>
+<path d="M30 43 Q37 51 44 43 Q51 51 58 43 Q65 51 70 43 V40 H30Z" fill="#fff"/>
+<rect x="38" y="25" width="4" height="14" rx="1.5" fill="#ffd0e0"/><rect x="48" y="25" width="4" height="14" rx="1.5" fill="#ffd0e0"/><rect x="58" y="25" width="4" height="14" rx="1.5" fill="#ffd0e0"/>
+<ellipse cx="40" cy="21" rx="3" ry="4.5" fill="#ffc83d"/><ellipse cx="50" cy="21" rx="3" ry="4.5" fill="#ffc83d"/><ellipse cx="60" cy="21" rx="3" ry="4.5" fill="#ffc83d"/>`;
+    },
+    crown: function (F, a, b) {
+      return `<path d="M14 74 L18 32 L36 52 L50 24 L64 52 L82 32 L86 74Z" fill="${F}"/>
+<rect x="14" y="72" width="72" height="12" rx="4" fill="${b}"/>
+<circle cx="18" cy="30" r="5" fill="#fff"/><circle cx="50" cy="22" r="5.5" fill="#fff"/><circle cx="82" cy="30" r="5" fill="#fff"/>
+<circle cx="32" cy="78" r="3" fill="#fff" opacity=".9"/><circle cx="50" cy="78" r="3" fill="#fff" opacity=".9"/><circle cx="68" cy="78" r="3" fill="#fff" opacity=".9"/>
+<path d="M24 66 L27 42 L38 56" stroke="#fff" stroke-opacity=".38" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
+  };
+
+  /* ---------- каталог ---------- */
   var BACKDROPS = [
     ['Navy Blue', '#6f93ee', '#2b3d99'], ['Emerald', '#52d6a4', '#0e6b55'],
     ['Cherry', '#ff7390', '#9a1c44'], ['Amber', '#ffbe55', '#b05309'],
-    ['Violet', '#b794ff', '#4a2a9e'], ['Ocean', '#55d3e4', '#0c5c80'],
+    ['Electric Purple', '#b794ff', '#4a2a9e'], ['Ocean', '#55d3e4', '#0c5c80'],
     ['Graphite', '#939aa3', '#2a2f35'], ['Rose', '#ffa3c8', '#ae2f6c'],
     ['Lime', '#bce24f', '#4a7813'], ['Sunset', '#ff9170', '#a52f48'],
     ['Ice', '#bde8fd', '#3a77b4'], ['Mocha', '#b78f6c', '#58381f']
   ];
 
   var GIFTS = [
-    { id: 'aurora-fox', name: 'Aurora Fox', emoji: '🦊', price: 2500, supply: 12000,
-      models: ['Arctic', 'Ember', 'Snowfall'], syms: [['✦', 'Starlight'], ['❄', 'Snowflake'], ['✧', 'Glint']] },
-    { id: 'neon-orchid', name: 'Neon Orchid', emoji: '🌸', price: 1800, supply: 25000,
-      models: ['Bloom', 'Twilight', 'Petal Rain'], syms: [['✿', 'Blossom'], ['❀', 'Flower'], ['✦', 'Spark']] },
-    { id: 'cosmic-jelly', name: 'Cosmic Jelly', emoji: '🪼', price: 3200, supply: 9000,
-      models: ['Nebula', 'Deep Sea', 'Glow'], syms: [['○', 'Bubble'], ['✦', 'Star'], ['◌', 'Ring']] },
-    { id: 'frost-crown', name: 'Frost Crown', emoji: '👑', price: 5000, supply: 5000,
-      models: ['Royal', 'Glacier', 'Diamond'], syms: [['❄', 'Snowflake'], ['❅', 'Crystal'], ['✧', 'Glint']] },
-    { id: 'lava-dragon', name: 'Lava Dragon', emoji: '🐉', price: 7500, supply: 3500,
-      models: ['Magma', 'Obsidian', 'Inferno'], syms: [['▲', 'Peak'], ['✦', 'Ember'], ['◆', 'Shard']] },
-    { id: 'pixel-ghost', name: 'Pixel Ghost', emoji: '👻', price: 1200, supply: 40000,
-      models: ['Classic', 'Glitch', 'Neon'], syms: [['■', 'Pixel'], ['□', 'Frame'], ['✦', 'Spark']] },
-    { id: 'golden-koi', name: 'Golden Koi', emoji: '🐟', price: 4200, supply: 7000,
-      models: ['Sunrise', 'Pond', 'Lantern'], syms: [['◆', 'Scale'], ['❖', 'Lotus'], ['✦', 'Glow']] },
-    { id: 'moon-cat', name: 'Moon Cat', emoji: '🐱', price: 2100, supply: 18000,
-      models: ['Crescent', 'Midnight', 'Dream'], syms: [['☾', 'Crescent'], ['★', 'Star'], ['✦', 'Twinkle']] },
-    { id: 'crystal-heart', name: 'Crystal Heart', emoji: '💎', price: 9000, supply: 2500,
-      models: ['Pink Quartz', 'Amethyst', 'Prism'], syms: [['♥', 'Heart'], ['◆', 'Gem'], ['✧', 'Glint']] },
-    { id: 'retro-rocket', name: 'Retro Rocket', emoji: '🚀', price: 3600, supply: 11000,
-      models: ['Apollo', 'Comet', 'Turbo'], syms: [['★', 'Star'], ['✦', 'Spark'], ['•', 'Dust']] }
+    { id: 'frog', name: 'Plush Frog', price: 5000, supply: 3000,
+      models: [['Cozy Galaxy', '#7d8bff', '#b43fd6'], ['Lime Pop', '#9be85a', '#2f9a3b'], ['Sunset', '#ffb15a', '#e2492f']],
+      syms: [['♥', 'Heart'], ['✦', 'Sparkle'], ['☾', 'Moon']] },
+    { id: 'cap', name: 'Street Cap', price: 900, supply: 30000,
+      models: [['Forest', '#4fc38a', '#136c4a'], ['Violet', '#a07bff', '#4d2a9e'], ['Snow', '#f2f4f8', '#aeb6c4']],
+      syms: [['★', 'Star'], ['✦', 'Sparkle'], ['◆', 'Gem']] },
+    { id: 'locket', name: 'Heart Locket', price: 2200, supply: 12000,
+      models: [['Ruby', '#ff6f8e', '#b0173f'], ['Gold Rose', '#ffd89a', '#c1853a'], ['Sapphire', '#6fa8ff', '#1e3f9e']],
+      syms: [['♥', 'Heart'], ['✧', 'Glint'], ['✿', 'Blossom']] },
+    { id: 'ring', name: 'Signet Ring', price: 3800, supply: 20000,
+      models: [['Silver', '#f0f3f8', '#9aa5b6'], ['Gold', '#ffe28a', '#c98a12'], ['Azure', '#7ad0ff', '#2a6fb5']],
+      syms: [['◆', 'Gem'], ['✦', 'Sparkle'], ['○', 'Ring']] },
+    { id: 'cigar', name: 'Royal Cigar', price: 4500, supply: 50000,
+      models: [['Havana', '#a8683a', '#5a3115'], ['Maduro', '#6e4328', '#2f1a0c'], ['Claro', '#d19a5d', '#8c5a24']],
+      syms: [['•', 'Ash'], ['✦', 'Spark'], ['◌', 'Smoke']] },
+    { id: 'plum', name: 'Golden Plum', price: 3100, supply: 5000,
+      models: [['Amber', '#ffd45c', '#c9871b'], ['Royal', '#b16bff', '#5a1fa8'], ['Blush', '#ff9fb2', '#d1456a']],
+      syms: [['❀', 'Flower'], ['✧', 'Glint'], ['•', 'Seed']] },
+    { id: 'globe', name: 'Snow Globe', price: 2600, supply: 50000,
+      models: [['Crimson', '#ff7b7b', '#a5222e'], ['Pine', '#4fbf84', '#17603c'], ['Midnight', '#7a8cff', '#2b3590']],
+      syms: [['❄', 'Snowflake'], ['❅', 'Crystal'], ['✦', 'Star']] },
+    { id: 'perfume', name: 'Noir Perfume', price: 3300, supply: 10000,
+      models: [['Emerald', '#5fe0a6', '#12805a'], ['Amber', '#ffc46b', '#b86a12'], ['Rose', '#ff9ec0', '#b8316a']],
+      syms: [['✿', 'Blossom'], ['◆', 'Gem'], ['✦', 'Sparkle']] },
+    { id: 'cake', name: 'Birthday Cake', price: 1500, supply: 200000,
+      models: [['Strawberry', '#ff8fb0', '#d94677'], ['Vanilla', '#ffe7b0', '#e0a84a'], ['Choco', '#a46a45', '#512f1a']],
+      syms: [['★', 'Star'], ['♥', 'Heart'], ['•', 'Sprinkle']] },
+    { id: 'crown', name: 'Ice Crown', price: 7500, supply: 8000,
+      models: [['Diamond', '#bfeaff', '#5aa3de'], ['Gold', '#ffe07a', '#d0921a'], ['Amethyst', '#c9a4ff', '#6a3bc0']],
+      syms: [['❄', 'Snowflake'], ['✧', 'Glint'], ['◆', 'Gem']] }
   ];
 
-  var RE = /Подарок:\s*(.+?)\s*#(\d{1,6})\s*·\s*демо/i;
+  var RE = /Подарок:\s*(.+?)\s*#(\d{1,6})(?:\s*·\s*демо)?/i;
 
   /* ---------- утилиты ---------- */
   function byName(n) {
@@ -65,22 +172,21 @@
       return seed / 4294967296;
     };
   }
-  function fmt(n) {
-    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0'); }
+  function short(n) {
+    return n >= 1000 ? (Math.round(n / 100) / 10).toString().replace('.', ',') + 'K' : String(n);
   }
   function pct(r) {
     return (Math.round((0.4 + r() * 5.5) * 10) / 10).toString().replace('.', ',') + '%';
   }
   function visible(e) { return e.offsetParent !== null; }
 
-  /* у каждого номера — свой набор (фон, модель, узор), как у настоящих подарков */
   function variant(g, num) {
     var r = rng(hash(g.id) + num * 7919);
-    var bd = BACKDROPS[Math.floor(r() * BACKDROPS.length)];
-    var model = g.models[Math.floor(r() * g.models.length)];
-    var sym = g.syms[Math.floor(r() * g.syms.length)];
     return {
-      bd: bd, model: model, sym: sym,
+      bd: BACKDROPS[Math.floor(r() * BACKDROPS.length)],
+      m: g.models[Math.floor(r() * g.models.length)],
+      sym: g.syms[Math.floor(r() * g.syms.length)],
       mp: pct(r), sp: pct(r), bp: pct(r),
       issued: Math.floor(g.supply * (0.82 + r() * 0.17))
     };
@@ -88,34 +194,41 @@
 
   /* ---------- стили ---------- */
   var css = '' +
-    /* арт: фон + кольца узора + модель */
     '.dg-art{position:relative;width:100%;height:100%;overflow:hidden}' +
+    '.dg-art:before{content:"";position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;' +
+    'background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.22),transparent 62%)}' +
     '.dg-pat{position:absolute;left:0;top:0;width:100%;height:100%;fill:#fff;pointer-events:none}' +
-    '.dg-model{position:absolute;left:0;right:0;top:0;bottom:0;display:flex;align-items:center;justify-content:center;' +
-    'font-size:var(--dg-m,86px);line-height:1;animation:dg-float 3.4s ease-in-out infinite;' +
-    'filter:drop-shadow(0 10px 14px rgba(0,0,0,.35));pointer-events:none;padding-bottom:6px}' +
-    '.dg-art:after{content:"";position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;' +
-    'background:linear-gradient(115deg,transparent 38%,rgba(255,255,255,.28) 50%,transparent 62%);' +
-    'background-size:260% 100%;background-position:130% 0;animation:dg-shine 5s ease-in-out infinite}' +
-    '@keyframes dg-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}' +
-    '@keyframes dg-shine{0%,55%{background-position:130% 0}100%{background-position:-30% 0}}' +
+    '.dg-mdl{position:absolute;left:50%;top:50%;animation:dg-float 3.4s ease-in-out infinite;' +
+    'filter:drop-shadow(0 8px 10px rgba(0,0,0,.3));pointer-events:none}' +
+    '.dg-mdl svg,.dg-gc-model svg{width:100%;height:100%;display:block}' +
+    '@keyframes dg-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}' +
+    '.dg-ribw{position:absolute;right:0;top:0;width:76px;height:76px;overflow:hidden;pointer-events:none}' +
+    '.dg-rib{position:absolute;top:13px;right:-25px;width:100px;transform:rotate(45deg);text-align:center;' +
+    'background:rgba(0,0,0,.28);color:#fff;font-size:11px;font-weight:600;padding:3px 0;white-space:nowrap}' +
 
-    /* карточка в чате */
-    '.bubble.dg-bubble .bubble-content{background:transparent!important;box-shadow:none!important;padding:0!important;min-width:0!important}' +
+    /* карточка подарка в чате */
+    '.bubble.dg-bubble{display:flex!important;justify-content:center!important;width:100%!important;max-width:100%!important}' +
+    '.bubble.dg-bubble .bubble-content-wrapper{margin:0 auto!important;max-width:none!important}' +
+    '.bubble.dg-bubble .bubble-content{background:transparent!important;box-shadow:none!important;padding:0!important;min-width:0!important;margin:0 auto!important}' +
     '.bubble.dg-bubble .bubble-content:before,.bubble.dg-bubble .bubble-content:after{display:none!important}' +
     '.bubble.dg-bubble .bubble-tail,.bubble.dg-bubble svg.bubble-tail{display:none!important}' +
     '.bubble.dg-bubble .message{padding:0!important;display:block!important;position:relative!important;min-width:0!important}' +
-    '.bubble.dg-bubble .message .time{position:absolute!important;right:10px;bottom:8px;float:none!important;margin:0!important;' +
-    'padding:1px 7px;border-radius:10px;background:rgba(0,0,0,.28);color:#fff!important}' +
-    '.dg-chat{width:232px;max-width:100%;border-radius:16px;overflow:hidden;color:#fff;cursor:pointer;' +
-    'user-select:none;-webkit-user-select:none;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.25)}' +
-    '.dg-chat-art{height:168px;--dg-m:84px}' +
-    '.dg-chat-body{padding:2px 12px 14px}' +
-    '.dg-chat-kick{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.8}' +
-    '.dg-chat-name{font-size:17px;font-weight:700;margin-top:3px;text-shadow:0 1px 3px rgba(0,0,0,.3)}' +
-    '.dg-chat-num{font-size:13px;opacity:.85;margin-top:1px}' +
-    '.dg-chat-btn{display:inline-block;margin-top:10px;padding:6px 18px;border-radius:14px;font-size:13px;font-weight:600;' +
-    'background:rgba(255,255,255,.22)}' +
+    '.bubble.dg-bubble .message .time{display:none!important}' +
+    '.dg-svc{display:block;margin:4px auto 8px;width:fit-content;max-width:92%;padding:3px 12px;border-radius:14px;' +
+    'background:rgba(0,0,0,.3);color:#fff;font-size:13px;text-align:center}' +
+    '.dg-gc{position:relative;width:226px;max-width:100%;margin:0 auto;border-radius:22px;overflow:hidden;color:#fff;' +
+    'text-align:center;padding:14px 12px 16px;cursor:pointer;user-select:none;-webkit-user-select:none;' +
+    'box-shadow:0 0 0 4px rgba(255,255,255,.26);transition:transform .15s ease}' +
+    '.dg-gc:before{content:"";position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;' +
+    'background:radial-gradient(circle at 50% 22%,rgba(255,255,255,.24),transparent 55%)}' +
+    '.dg-gc-model{position:relative;width:122px;height:122px;margin:0 auto;animation:dg-float 3.4s ease-in-out infinite;' +
+    'filter:drop-shadow(0 8px 10px rgba(0,0,0,.3))}' +
+    '.dg-gc-title{position:relative;font-weight:700;font-size:17px;margin-top:6px}' +
+    '.dg-gc-sub{position:relative;font-size:14px;opacity:.72}' +
+    '.dg-gc-rows{position:relative;margin-top:10px;font-size:14px;line-height:1.6}' +
+    '.dg-gc-rows span{opacity:.7;margin-right:6px}.dg-gc-rows b{font-weight:700}' +
+    '.dg-gc-btn{position:relative;display:inline-block;margin-top:12px;padding:8px 28px;border-radius:18px;' +
+    'background:rgba(0,0,0,.24);font-weight:700;font-size:15px}' +
 
     /* окна */
     '.dg-ov{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;background:rgba(0,0,0,.55);' +
@@ -123,21 +236,19 @@
     '.dg-dlg{width:364px;max-width:100%;max-height:94%;overflow:auto;border-radius:14px;' +
     'background:var(--surface-color,#fff);color:var(--primary-text-color,#000)}' +
     '.dg-dlg.dg-wide{width:520px}' +
-    '.dg-top{position:relative;height:212px;--dg-m:96px}' +
-    '.dg-x{position:absolute;right:10px;top:10px;z-index:2;width:32px;height:32px;border:0;border-radius:50%;cursor:pointer;' +
+    '.dg-top{position:relative;height:212px}' +
+    '.dg-x{position:absolute;right:10px;top:10px;z-index:3;width:32px;height:32px;border:0;border-radius:50%;cursor:pointer;' +
     'background:rgba(0,0,0,.22);color:#fff;font-size:18px;line-height:32px;padding:0}' +
-    '.dg-cap{position:absolute;left:0;right:0;bottom:12px;text-align:center;color:#fff;z-index:1}' +
+    '.dg-cap{position:absolute;left:0;right:0;bottom:12px;text-align:center;color:#fff;z-index:2}' +
     '.dg-cap b{font-size:18px;text-shadow:0 1px 3px rgba(0,0,0,.35)}' +
     '.dg-cap span{opacity:.8;margin-left:6px;font-size:14px}' +
-    '.dg-pill{display:inline-block;margin-top:6px;padding:2px 10px;border-radius:12px;font-size:12px;font-weight:700;' +
-    'background:rgba(0,0,0,.3);letter-spacing:.06em}' +
     '.dg-body{padding:16px}' +
     '.dg-tbl{width:100%;border-collapse:collapse;font-size:14px}' +
     '.dg-tbl td{padding:9px 12px;border:1px solid var(--border-color,rgba(128,128,128,.3))}' +
     '.dg-tbl td:first-child{width:34%;font-weight:700}' +
     '.dg-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;font-size:12px;' +
     'background:rgba(51,144,236,.15);color:var(--primary-color,#3390ec)}' +
-    '.dg-note{font-size:12px;text-align:center;margin:12px 0;color:var(--secondary-text-color,#707579)}' +
+    '.dg-note{font-size:11px;text-align:center;margin:10px 0 4px;color:var(--secondary-text-color,#707579)}' +
     '.dg-btn{display:block;width:100%;border:0;border-radius:10px;padding:12px;font-size:15px;font-weight:600;cursor:pointer;' +
     'background:var(--primary-color,#3390ec);color:#fff;margin-top:8px}' +
     '.dg-btn.dg-sec{background:transparent;color:var(--primary-color,#3390ec)}' +
@@ -146,68 +257,99 @@
     '.dg-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 6px;font-weight:700;font-size:17px}' +
     '.dg-hx{border:0;background:transparent;font-size:20px;cursor:pointer;color:inherit}' +
     '.dg-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:10px 16px 16px}' +
-    '.dg-cell{cursor:pointer;text-align:center;border-radius:14px;padding:6px 6px 10px;' +
-    'background:var(--secondary-color,rgba(128,128,128,.1))}' +
-    '.dg-cell-art{height:118px;border-radius:10px;overflow:hidden;--dg-m:58px}' +
+    '.dg-cell{cursor:pointer;text-align:center}' +
+    '.dg-cell-art{position:relative;height:140px;border-radius:12px;overflow:hidden}' +
     '.dg-cell-name{font-size:13px;font-weight:600;margin-top:7px}' +
-    '.dg-cell-price{display:inline-block;margin-top:5px;padding:2px 10px;border-radius:12px;font-size:13px;font-weight:700;' +
+    '.dg-cell-price{display:inline-block;margin-top:5px;padding:2px 12px;border-radius:12px;font-size:13px;font-weight:700;' +
     'background:var(--primary-color,#3390ec);color:#fff}' +
     '@media(max-width:520px){.dg-grid{grid-template-columns:repeat(2,1fr)}}' +
 
+    /* пункт в профиле */
+    '.dg-profile-btn{display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;padding:12px 16px;border:0;' +
+    'background:transparent;cursor:pointer;font-size:16px;color:var(--primary-text-color,inherit);text-align:left}' +
+    '.dg-profile-btn:hover{background:rgba(128,128,128,.12)}' +
+    '.dg-profile-btn svg{width:24px;height:24px;fill:var(--secondary-text-color,#707579);flex:none}' +
+
     '.dg-toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 110px);transform:translateX(-50%);' +
-    'z-index:10000;background:rgba(0,0,0,.8);color:#fff;padding:9px 14px;border-radius:12px;font-size:14px}' +
-    '#dg-fab{position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 80px);z-index:9998;border:0;' +
-    'border-radius:12px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer;color:#fff;background:rgba(0,0,0,.55)}';
+    'z-index:10000;background:rgba(0,0,0,.8);color:#fff;padding:9px 14px;border-radius:12px;font-size:14px}';
 
   var st = document.createElement('style');
   st.textContent = css;
   document.head.appendChild(st);
 
-  /* ---------- арт подарка ---------- */
-  function ring(sym) {
-    var rings = [[46, 6, 15, 0.34], [74, 10, 13, 0.22], [100, 14, 12, 0.13]];
-    var out = '', ri, i;
-    for (ri = 0; ri < rings.length; ri++) {
-      var rg = rings[ri];
-      for (i = 0; i < rg[1]; i++) {
-        var a = (Math.PI * 2 * i) / rg[1] + ri * 0.4;
-        var x = (100 + Math.cos(a) * rg[0]).toFixed(1);
-        var y = (98 + Math.sin(a) * rg[0]).toFixed(1);
-        out += '<text x="' + x + '" y="' + y + '" font-size="' + rg[2] + '" text-anchor="middle" ' +
-          'dominant-baseline="central" opacity="' + rg[3] + '" transform="rotate(' +
-          Math.round((a * 180) / Math.PI + 90) + ' ' + x + ' ' + y + ')">' + sym + '\uFE0E</text>';
+  /* ---------- арт ---------- */
+  var uid = 0;
+  function modelSVG(g, v) {
+    var u = 'dgm' + (++uid);
+    return '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs>' +
+      '<linearGradient id="' + u + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + v.m[1] + '"/>' +
+      '<stop offset="1" stop-color="' + v.m[2] + '"/></linearGradient></defs>' +
+      '<ellipse cx="50" cy="94" rx="26" ry="3.5" fill="#000" opacity=".18"/>' +
+      DRAW[g.id]('url(#' + u + ')', v.m[1], v.m[2]) + '</svg>';
+  }
+
+  function pat(sym, w, h) {
+    var out = '', step = 34, row = 0, x, y;
+    for (y = 12; y < h + step; y += step, row++) {
+      for (x = (row % 2 ? step / 2 : 0) + 8; x < w + step; x += step) {
+        var k = Math.floor(x * 7 + y * 13) % 5;
+        out += '<text x="' + x + '" y="' + y + '" font-size="' + (12 + k * 1.5) + '" text-anchor="middle" ' +
+          'dominant-baseline="central" opacity="' + (0.1 + k * 0.02).toFixed(2) + '" transform="rotate(' +
+          ((k - 2) * 14) + ' ' + x + ' ' + y + ')">' + sym + '\uFE0E</text>';
       }
     }
-    return '<svg class="dg-pat" viewBox="0 0 200 200" preserveAspectRatio="xMidYMid slice" ' +
+    return '<svg class="dg-pat" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="xMidYMid slice" ' +
       'xmlns="http://www.w3.org/2000/svg">' + out + '</svg>';
   }
 
-  function artHTML(g, v) {
-    var bg = 'radial-gradient(circle at 50% 42%,' + v.bd[1] + ' 0%,' + v.bd[2] + ' 100%)';
-    return '<div class="dg-art" style="background:' + bg + '">' + ring(v.sym[0]) +
-      '<div class="dg-model">' + g.emoji + '</div></div>';
+  function bgOf(v) {
+    return 'radial-gradient(circle at 50% 40%,' + v.bd[1] + ' 0%,' + v.bd[2] + ' 100%)';
+  }
+
+  function artHTML(g, v, w, h, ms) {
+    return '<div class="dg-art" style="background:' + bgOf(v) + '">' + pat(v.sym[0], w, h) +
+      '<div class="dg-mdl" style="width:' + ms + 'px;height:' + ms + 'px;margin:-' + (ms / 2 + 4) + 'px 0 0 -' + (ms / 2) + 'px">' +
+      modelSVG(g, v) + '</div></div>';
   }
 
   function tilt(el) {
     el.addEventListener('pointermove', function (e) {
       var r = el.getBoundingClientRect();
       var x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-      el.style.transform = 'perspective(700px) rotateY(' + ((x - 0.5) * 10) + 'deg) rotateX(' + ((0.5 - y) * 10) + 'deg)';
+      el.style.transform = 'perspective(700px) rotateY(' + ((x - 0.5) * 9) + 'deg) rotateX(' + ((0.5 - y) * 9) + 'deg)';
     });
     el.addEventListener('pointerleave', function () { el.style.transform = ''; });
   }
 
-  /* ---------- карточка в чате ---------- */
-  function chatCardHTML(g, num) {
+  /* ---------- карточка подарка в чате ---------- */
+  function peerName() {
+    var sel = ['.chat.active .chat-info .peer-title', '.chat-info .peer-title', '.topbar .peer-title'];
+    for (var i = 0; i < sel.length; i++) {
+      var list = document.querySelectorAll(sel[i]);
+      for (var j = 0; j < list.length; j++) {
+        if (visible(list[j]) && list[j].textContent.trim()) return list[j].textContent.trim();
+      }
+    }
+    return '';
+  }
+
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+
+  function chatCardHTML(g, num, isOut) {
     var v = variant(g, num);
-    return '<div class="dg-chat" style="background:' + v.bd[2] + '">' +
-      '<div class="dg-chat-art">' + artHTML(g, v) + '</div>' +
-      '<div class="dg-chat-body">' +
-      '<div class="dg-chat-kick">Подарок · ДЕМО</div>' +
-      '<div class="dg-chat-name">' + g.name + '</div>' +
-      '<div class="dg-chat-num">Коллекционный · #' + fmt(num) + '</div>' +
-      '<div class="dg-chat-btn">Посмотреть</div>' +
-      '</div></div>';
+    var peer = peerName();
+    var title = isOut ? (peer ? 'Подарок для ' + esc(peer) : 'Ваш подарок') : (peer ? 'Подарок от ' + esc(peer) : 'Вам подарок');
+    var svc = isOut ? 'Вы отправили подарок' : 'Вам отправили подарок';
+    return '<div class="dg-svc">' + svc + '</div>' +
+      '<div class="dg-gc" style="background:' + bgOf(v) + '">' + pat(v.sym[0], 226, 330) +
+      '<div class="dg-ribw"><div class="dg-rib">подарок</div></div>' +
+      '<div class="dg-gc-model">' + modelSVG(g, v) + '</div>' +
+      '<div class="dg-gc-title">' + title + '</div>' +
+      '<div class="dg-gc-sub">' + g.name + ' #' + num + '</div>' +
+      '<div class="dg-gc-rows"><div><span>Модель</span><b>' + v.m[0] + '</b></div>' +
+      '<div><span>Фон</span><b>' + v.bd[0] + '</b></div>' +
+      '<div><span>Узор</span><b>' + v.sym[1] + '</b></div></div>' +
+      '<div class="dg-gc-btn">Посмотреть</div></div>';
   }
 
   function textOf(n) {
@@ -215,7 +357,7 @@
     if (n.nodeType === 3) return n.nodeValue;
     if (n.nodeType !== 1) return '';
     if (n.tagName === 'IMG') return n.getAttribute('alt') || '';
-    if (n.classList && (n.classList.contains('time') || n.classList.contains('dg-chat'))) return '';
+    if (n.classList && (n.classList.contains('time') || n.classList.contains('dg-gc'))) return '';
     for (i = 0; i < n.childNodes.length; i++) s += textOf(n.childNodes[i]);
     return s;
   }
@@ -231,6 +373,7 @@
     el.setAttribute('data-dg-done', '1');
     var b = el.closest ? el.closest('.bubble') : null;
     if (b) b.classList.add('dg-bubble');
+    var isOut = !!(b && b.classList.contains('is-out'));
 
     Array.prototype.slice.call(el.childNodes).forEach(function (node) {
       if (node.nodeType === 3) node.parentNode.removeChild(node);
@@ -238,14 +381,15 @@
     });
 
     var wrap = document.createElement('div');
-    wrap.innerHTML = chatCardHTML(g, num);
-    var card = wrap.firstChild;
+    wrap.innerHTML = chatCardHTML(g, num, isOut);
+    var svc = wrap.firstChild, card = wrap.lastChild;
     card.addEventListener('click', function (e) {
       e.stopPropagation();
       showDetail(g, num, false);
     });
     tilt(card);
     el.insertBefore(card, el.firstChild);
+    el.insertBefore(svc, el.firstChild);
   }
 
   /* ---------- окна ---------- */
@@ -266,30 +410,22 @@
     return overlay.firstChild;
   }
 
-  function recipientName() {
-    var sel = ['.chat.active .chat-info .peer-title', '.chat-info .peer-title', '.topbar .peer-title'];
-    for (var i = 0; i < sel.length; i++) {
-      var list = document.querySelectorAll(sel[i]);
-      for (var j = 0; j < list.length; j++) {
-        if (visible(list[j]) && list[j].textContent.trim()) return list[j].textContent.trim();
-      }
-    }
-    return '';
-  }
-
   function showCatalog() {
     var dlg = openOverlay(true);
-    var html = '<div class="dg-head"><span>Подарки · ДЕМО</span><button class="dg-hx">✕</button></div><div class="dg-grid">';
+    var peer = peerName();
+    var html = '<div class="dg-head"><span>' + (peer ? 'Подарок для ' + esc(peer) : 'Подарки') +
+      '</span><button class="dg-hx">✕</button></div><div class="dg-grid">';
     GIFTS.forEach(function (g, i) {
-      html += '<div class="dg-cell" data-i="' + i + '"><div class="dg-cell-art">' + artHTML(g, variant(g, 100 + i)) +
-        '</div><div class="dg-cell-name">' + g.name + '</div><div class="dg-cell-price">★ ' + fmt(g.price) + '</div></div>';
+      var v = variant(g, 100 + i);
+      html += '<div class="dg-cell" data-i="' + i + '"><div class="dg-cell-art">' + artHTML(g, v, 160, 140, 84) +
+        '<div class="dg-ribw"><div class="dg-rib">1 из ' + short(g.supply) + '</div></div></div>' +
+        '<div class="dg-cell-name">' + g.name + '</div><div class="dg-cell-price">★ ' + fmt(g.price) + '</div></div>';
     });
     dlg.innerHTML = html + '</div>';
     dlg.querySelector('.dg-hx').onclick = closeSheet;
     Array.prototype.forEach.call(dlg.querySelectorAll('.dg-cell'), function (c) {
       c.onclick = function () {
-        var g = GIFTS[+c.getAttribute('data-i')];
-        showDetail(g, Math.floor(Math.random() * 9999) + 1, true);
+        showDetail(GIFTS[+c.getAttribute('data-i')], Math.floor(Math.random() * 9999) + 1, true);
       };
     });
   }
@@ -297,23 +433,22 @@
   function showDetail(g, num, canSend) {
     var v = variant(g, num);
     var dlg = openOverlay(false);
-    var rec = recipientName();
+    var peer = peerName();
     var rows = '';
-    if (rec) rows += '<tr><td>Получатель</td><td>' + rec.replace(/</g, '&lt;') + '</td></tr>';
-    rows += '<tr><td>Модель</td><td>' + v.model + '<span class="dg-tag">' + v.mp + '</span></td></tr>' +
+    if (peer) rows += '<tr><td>Получатель</td><td>' + esc(peer) + '</td></tr>';
+    rows += '<tr><td>Модель</td><td>' + v.m[0] + '<span class="dg-tag">' + v.mp + '</span></td></tr>' +
       '<tr><td>Узор</td><td>' + v.sym[1] + '<span class="dg-tag">' + v.sp + '</span></td></tr>' +
       '<tr><td>Фон</td><td>' + v.bd[0] + '<span class="dg-tag">' + v.bp + '</span></td></tr>' +
       '<tr><td>Количество</td><td>' + fmt(v.issued) + ' из ' + fmt(g.supply) + ' выпущено</td></tr>' +
       '<tr><td>Ценность</td><td>≈ ★ ' + fmt(g.price) + '</td></tr>';
 
-    dlg.innerHTML = '<div class="dg-top">' + artHTML(g, v) +
+    dlg.innerHTML = '<div class="dg-top">' + artHTML(g, v, 364, 212, 128) +
       '<button class="dg-x">✕</button>' +
-      '<div class="dg-cap"><b>' + g.name + '</b><span>#' + fmt(num) + '</span><br><span class="dg-pill">ДЕМО</span></div></div>' +
+      '<div class="dg-cap"><b>' + g.name + '</b><span>#' + fmt(num) + '</span></div></div>' +
       '<div class="dg-body"><table class="dg-tbl">' + rows + '</table>' +
-      '<div class="dg-note">Это демо-подарок: только визуализация, он не существует в блокчейне.</div>' +
-      (canSend ? '<button class="dg-btn dg-send">Отправить в чат</button><button class="dg-btn dg-sec dg-back">Назад</button>'
-               : '<button class="dg-btn dg-ok">OK</button>') +
-      '</div>';
+      '<div class="dg-note">Визуализация, не настоящий подарок Telegram.</div>' +
+      (canSend ? '<button class="dg-btn dg-send">Подарить</button><button class="dg-btn dg-sec dg-back">Назад</button>'
+               : '<button class="dg-btn dg-ok">OK</button>') + '</div>';
 
     dlg.querySelector('.dg-x').onclick = closeSheet;
     if (canSend) {
@@ -359,46 +494,60 @@
     }, 120);
   }
 
-  /* ---------- пункт в меню скрепки ---------- */
-  var menuOk = false;
+  /* ---------- точки входа ---------- */
+  var GIFT_ICON = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M20 7h-2.2A3 3 0 0 0 12 4.6 3 3 0 0 0 6.2 7H4a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1zm-5-1a1 1 0 1 1 0 2h-2V7a1 1 0 0 1 2-1zM9 6a1 1 0 0 1 1 1v1H8a1 1 0 0 1 1-2zm2 14H6v-8h5zm0-10H5V9h6zm2 10v-8h5v8zm6-10h-6V9h6z"/></svg>';
 
+  /* пункт в профиле (правая колонка) */
+  function injectProfile() {
+    var roots = document.querySelectorAll('#column-right .profile-content, #column-right .profile-container');
+    Array.prototype.forEach.call(roots, function (root) {
+      if (!visible(root) || root.querySelector('.dg-profile-btn, .dg-profile-row')) return;
+      var row = root.querySelector('.row');
+      if (row) {
+        var item = row.cloneNode(true);
+        item.className = item.className.replace(/tgico-\S+/g, '') + ' dg-profile-row tgico-gift';
+        item.removeAttribute('id');
+        item.innerHTML = '<div class="row-title">Подарить подарок</div>' +
+          '<div class="row-subtitle">Отправить коллекционный подарок</div>';
+        item.addEventListener('click', function (e) { e.stopPropagation(); showCatalog(); });
+        row.parentNode.insertBefore(item, row);
+        return;
+      }
+      var name = root.querySelector('.profile-name');
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dg-profile-btn';
+      btn.innerHTML = GIFT_ICON + '<span>Подарить подарок</span>';
+      btn.addEventListener('click', showCatalog);
+      var anchor = name ? (name.parentNode || name) : root.firstChild;
+      if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(btn, anchor.nextSibling);
+      else root.appendChild(btn);
+    });
+  }
+
+  /* пункт в меню скрепки */
   function injectMenu() {
     var menus = document.querySelectorAll('.btn-menu'), i, j;
     for (i = 0; i < menus.length; i++) {
       var menu = menus[i];
-      if (menu.querySelector('.dg-menu-item')) { menuOk = true; continue; }
+      if (menu.querySelector('.dg-menu-item')) continue;
       var items = menu.querySelectorAll('.btn-menu-item');
       var hasPoll = false;
       for (j = 0; j < items.length; j++) if (/опрос|poll/i.test(items[j].textContent)) hasPoll = true;
       if (!hasPoll) continue;
-
       var it = items[0].cloneNode(true);
       it.className = it.className.replace(/tgico-\S+/g, '') + ' dg-menu-item tgico-gift';
       Array.prototype.forEach.call(it.querySelectorAll('input'), function (x) { x.parentNode.removeChild(x); });
       var t = it.querySelector('.btn-menu-item-text') || it.querySelector('span');
-      if (t) t.textContent = 'Подарок (демо)';
+      if (t) t.textContent = 'Подарок';
       it.addEventListener('click', function (e) {
         e.stopPropagation();
         document.body.click();
         setTimeout(showCatalog, 60);
       });
       menu.appendChild(it);
-      menuOk = true;
-      var fab = document.getElementById('dg-fab');
-      if (fab) fab.parentNode.removeChild(fab);
     }
   }
-
-  /* запасная кнопка: только если пункт меню так и не появился */
-  setTimeout(function () {
-    if (menuOk || document.getElementById('dg-fab')) return;
-    var b = document.createElement('button');
-    b.id = 'dg-fab';
-    b.type = 'button';
-    b.textContent = '🎁 Подарок';
-    b.addEventListener('click', showCatalog);
-    document.body.appendChild(b);
-  }, 8000);
 
   /* ---------- наблюдатель ---------- */
   var scanTimer = null;
@@ -407,6 +556,7 @@
     var list = document.querySelectorAll('.bubble .message:not([data-dg-done])');
     for (var i = 0; i < list.length; i++) processMessage(list[i]);
     injectMenu();
+    injectProfile();
   }
   function scheduleScan() {
     if (scanTimer) return;
