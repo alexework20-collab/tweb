@@ -4,6 +4,7 @@
  *
  *  - пункт «Подарить подарок» в профиле (и «Подарок» в меню скрепки)
  *  - каталог, окно подарка (модель, узор, фон, количество)
+ *  - 7 анимированных подарков из TGS-файлов (lottie), остальные нарисованы
  *  - в чат уходит текст:  Подарок: Plush Frog #324 · демо
  *    а в форке он показывается карточкой подарка, как в Telegram
  */
@@ -119,7 +120,21 @@
     ['Ice', '#bde8fd', '#3a77b4'], ['Mocha', '#b78f6c', '#58381f']
   ];
 
+  /* анимированные подарки: файлы TGS берутся из репозитория ssamy2/TelegramGiftsAssests (tgs/by_name/<short>.tgs) */
+  var TGS_SYMS = [['✦', 'Sparkle'], ['★', 'Star'], ['◆', 'Gem']];
+  function tgsGift(id, name, file) {
+    return { id: id, name: name, tgs: file, price: 5000, supply: 10000,
+      models: [['Original', '', '']], syms: TGS_SYMS };
+  }
+
   var GIFTS = [
+    tgsGift('mood-pack', 'Mood Pack', 'mood_pack'),
+    tgsGift('artisan-brick', 'Artisan Brick', 'artisan_brick'),
+    tgsGift('scared-cat', 'Scared Cat', 'scared_cat'),
+    tgsGift('durovs-glasses', 'Durov\u2019s Glasses', 'durovs_glasses'),
+    tgsGift('heroic-helmet', 'Heroic Helmet', 'heroic_helmet'),
+    tgsGift('durovs-cap', 'Durov\u2019s Cap', 'durovs_cap'),
+    tgsGift('precious-peach', 'Precious Peach', 'precious_peach'),
     { id: 'frog', name: 'Plush Frog', price: 5000, supply: 3000,
       models: [['Cozy Galaxy', '#7d8bff', '#b43fd6'], ['Lime Pop', '#9be85a', '#2f9a3b'], ['Sunset', '#ffb15a', '#e2492f']],
       syms: [['♥', 'Heart'], ['✦', 'Sparkle'], ['☾', 'Moon']] },
@@ -264,6 +279,9 @@
     'background:var(--primary-color,#3390ec);color:#fff}' +
     '@media(max-width:520px){.dg-grid{grid-template-columns:repeat(2,1fr)}}' +
 
+    '.dg-lottie{width:100%;height:100%}' +
+    '.dg-miss{font-size:11px;text-align:center;color:#fff;opacity:.75;padding-top:42%}' +
+
     /* пункт в профиле */
     '.dg-profile-btn{display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;padding:12px 16px;border:0;' +
     'background:transparent;cursor:pointer;font-size:16px;color:var(--primary-text-color,inherit);text-align:left}' +
@@ -277,9 +295,124 @@
   st.textContent = css;
   document.head.appendChild(st);
 
+  /* ---------- TGS: загрузка и воспроизведение ---------- */
+  var TGS_BASES = window.DG_TGS_BASES || [
+    'https://cdn.jsdelivr.net/gh/ssamy2/TelegramGiftsAssests@main/tgs/by_name/',
+    'https://raw.githubusercontent.com/ssamy2/TelegramGiftsAssests/main/tgs/by_name/'
+  ];
+  var LOTTIE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/bodymovin/5.12.2/lottie.min.js';
+  var PAKO_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js';
+  var tgsText = {};
+  var tgsState = {};
+  var scriptP = {};
+  var checked = false;
+
+  function loadScript(url) {
+    if (!scriptP[url]) {
+      scriptP[url] = new Promise(function (res, rej) {
+        var sc = document.createElement('script');
+        sc.src = url;
+        sc.onload = res;
+        sc.onerror = function () { delete scriptP[url]; rej(new Error('не загрузился ' + url)); };
+        document.head.appendChild(sc);
+      });
+    }
+    return scriptP[url];
+  }
+
+  function gunzip(buf) {
+    var u8 = new Uint8Array(buf);
+    if (!(u8[0] === 0x1f && u8[1] === 0x8b)) return Promise.resolve(new TextDecoder().decode(u8));
+    if (window.DecompressionStream) {
+      var stream = new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'));
+      return new Response(stream).text();
+    }
+    return loadScript(PAKO_URL).then(function () { return window.pako.ungzip(u8, { to: 'string' }); });
+  }
+
+  function giftById(id) {
+    for (var i = 0; i < GIFTS.length; i++) if (GIFTS[i].id === id) return GIFTS[i];
+    return null;
+  }
+
+  function fetchTGS(g) {
+    if (tgsText[g.id]) return tgsText[g.id];
+    var urls = g.url ? [g.url] : TGS_BASES.map(function (b) { return b + g.tgs + '.tgs'; });
+    tgsText[g.id] = (function tryNext(i) {
+      if (i >= urls.length) return Promise.reject(new Error('нет файла ' + g.tgs + '.tgs'));
+      return fetch(urls[i]).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer();
+      }).then(gunzip).then(function (txt) {
+        var d = JSON.parse(txt);
+        if (!d || !d.layers) throw new Error('это не lottie');
+        tgsState[g.id] = 'ok';
+        return txt;
+      }).catch(function () { return tryNext(i + 1); });
+    })(0).catch(function (e) {
+      tgsState[g.id] = 'missing';
+      delete tgsText[g.id];
+      throw e;
+    });
+    return tgsText[g.id];
+  }
+
+  var io = ('IntersectionObserver' in window) ? new IntersectionObserver(function (ents) {
+    ents.forEach(function (e) {
+      var a = e.target.__dgAnim;
+      if (!a) return;
+      if (e.isIntersecting) a.play(); else a.pause();
+    });
+  }, { threshold: 0.05 }) : null;
+
+  function mountLotties(root) {
+    var list = root.querySelectorAll('.dg-lottie:not([data-m])');
+    Array.prototype.forEach.call(list, function (box) {
+      box.setAttribute('data-m', '1');
+      var g = giftById(box.getAttribute('data-g'));
+      if (!g) return;
+      Promise.all([loadScript(LOTTIE_URL), fetchTGS(g)]).then(function (r) {
+        if (!box.isConnected) return;
+        var anim = window.lottie.loadAnimation({
+          container: box,
+          renderer: 'canvas',
+          loop: true,
+          autoplay: !io,
+          animationData: JSON.parse(r[1]),
+          rendererSettings: {
+            clearCanvas: true,
+            preserveAspectRatio: 'xMidYMid meet',
+            dpr: Math.min(window.devicePixelRatio || 1, 2)
+          }
+        });
+        box.__dgAnim = anim;
+        if (io) io.observe(box);
+      }).catch(function (e) {
+        box.innerHTML = '<div class="dg-miss">нет анимации</div>';
+        console.warn('[demo-gifts] ' + g.name + ': ' + (e && e.message));
+      });
+    });
+  }
+
+  function checkAll(quiet) {
+    var list = GIFTS.filter(function (g) { return g.tgs; });
+    return Promise.all(list.map(function (g) {
+      return fetchTGS(g).then(
+        function () { return { gift: g.name, file: g.tgs + '.tgs', status: 'ok' }; },
+        function () { return { gift: g.name, file: g.tgs + '.tgs', status: 'НЕТ ФАЙЛА' }; }
+      );
+    })).then(function (rows) {
+      console.table(rows);
+      var bad = rows.filter(function (r) { return r.status !== 'ok'; }).map(function (r) { return r.gift; });
+      if (!quiet && bad.length) toast('Нет анимации: ' + bad.join(', '));
+      return rows;
+    });
+  }
+
   /* ---------- арт ---------- */
   var uid = 0;
   function modelSVG(g, v) {
+    if (g.tgs) return '<div class="dg-lottie" data-g="' + g.id + '"></div>';
     var u = 'dgm' + (++uid);
     return '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs>' +
       '<linearGradient id="' + u + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + v.m[1] + '"/>' +
@@ -390,6 +523,7 @@
     tilt(card);
     el.insertBefore(card, el.firstChild);
     el.insertBefore(svc, el.firstChild);
+    mountLotties(el);
   }
 
   /* ---------- окна ---------- */
@@ -422,10 +556,14 @@
         '<div class="dg-cell-name">' + g.name + '</div><div class="dg-cell-price">★ ' + fmt(g.price) + '</div></div>';
     });
     dlg.innerHTML = html + '</div>';
+    mountLotties(dlg);
+    if (!checked) { checked = true; checkAll(); }
     dlg.querySelector('.dg-hx').onclick = closeSheet;
     Array.prototype.forEach.call(dlg.querySelectorAll('.dg-cell'), function (c) {
       c.onclick = function () {
-        showDetail(GIFTS[+c.getAttribute('data-i')], Math.floor(Math.random() * 9999) + 1, true);
+        var gg = GIFTS[+c.getAttribute('data-i')];
+        if (gg.tgs && tgsState[gg.id] === 'missing') { toast('Для «' + gg.name + '» нет файла анимации'); return; }
+        showDetail(gg, Math.floor(Math.random() * 9999) + 1, true);
       };
     });
   }
@@ -451,6 +589,7 @@
                : '<button class="dg-btn dg-ok">OK</button>') + '</div>';
 
     dlg.querySelector('.dg-x').onclick = closeSheet;
+    mountLotties(dlg);
     if (canSend) {
       dlg.querySelector('.dg-send').onclick = function () { closeSheet(); sendGift(g, num); };
       dlg.querySelector('.dg-back').onclick = showCatalog;
@@ -565,5 +704,5 @@
   new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
   scheduleScan();
 
-  window.demoGifts = { open: showCatalog };
+  window.demoGifts = { open: showCatalog, check: checkAll };
 })();
