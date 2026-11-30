@@ -167,7 +167,7 @@
       syms: [['❄', 'Snowflake'], ['✧', 'Glint'], ['◆', 'Gem']] }
   ];
 
-  var RE = /Подарок:\s*(.+?)\s*#(\d{1,6})(?:\s*·\s*демо)?/i;
+  var RE = /Подарок:\s*(.+?)\s*#(\d{1,6})((?:\s*·\s*[^·\n]+)*)/i;
 
   /* ---------- утилиты ---------- */
   function byName(n) {
@@ -196,15 +196,77 @@
   }
   function visible(e) { return e.offsetParent !== null; }
 
-  function variant(g, num) {
+  /* ---------- внешний вид: случайный, но запоминается ---------- */
+  var LOOKS_KEY = 'dg-looks-v1';
+  var looks = null;
+  function loadLooks() {
+    if (looks) return looks;
+    try { looks = JSON.parse(localStorage.getItem(LOOKS_KEY) || '{}') || {}; } catch (e) { looks = {}; }
+    return looks;
+  }
+  function saveLooks() {
+    try {
+      var keys = Object.keys(looks);
+      if (keys.length > 600) keys.slice(0, keys.length - 600).forEach(function (k) { delete looks[k]; });
+      localStorage.setItem(LOOKS_KEY, JSON.stringify(looks));
+    } catch (e) { /* хранилище недоступно: просто не запоминаем */ }
+  }
+  function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+  function bdList() { return DISC.bds && DISC.bds.length >= 4 ? DISC.bds : BACKDROPS; }
+  function modelNames(g) {
+    return g.tgs ? (g.mods || []).map(function (m) { return m.name; }) : g.models.map(function (m) { return m[0]; });
+  }
+  function patNames(g) {
+    return g.tgs && g.pats && g.pats.length ? g.pats.map(function (q) { return q.name; }) : g.syms.map(function (x) { return x[1]; });
+  }
+
+  /* look = { m: модель, b: фон, p: узор } (по названиям). Берётся из сообщения, из памяти, иначе выбирается случайно и запоминается */
+  function lookFor(g, num, given) {
+    var all = loadLooks(), key = g.id + '#' + num;
+    var l = all[key] || {};
+    var changed = !all[key];
+    if (given) {
+      ['m', 'b', 'p'].forEach(function (k) {
+        if (given[k] && l[k] !== given[k]) { l[k] = given[k]; changed = true; }
+      });
+    }
+    var ms = modelNames(g), bs = bdList().map(function (b) { return b[0]; }), ps = patNames(g);
+    if (!l.m && ms.length) { l.m = pick(ms); changed = true; }
+    if (!l.b) { l.b = pick(bs); changed = true; }
+    if (!l.p && ps.length) { l.p = pick(ps); changed = true; }
+    if (changed) { all[key] = l; saveLooks(); }
+    return l;
+  }
+
+  function variant(g, num, given) {
+    var l = lookFor(g, num, given);
     var r = rng(hash(g.id) + num * 7919);
-    return {
-      bd: BACKDROPS[Math.floor(r() * BACKDROPS.length)],
-      m: g.models[Math.floor(r() * g.models.length)],
-      sym: g.syms[Math.floor(r() * g.syms.length)],
+    var bds = bdList(), i, bd = null, sy = null;
+    for (i = 0; i < bds.length; i++) if (bds[i][0] === l.b) bd = bds[i];
+    if (!bd) bd = bds[hash(String(l.b) + num) % bds.length];
+    for (i = 0; i < g.syms.length; i++) if (g.syms[i][1] === l.p) sy = g.syms[i];
+    if (!sy) sy = g.syms[hash(String(l.p) + num) % g.syms.length];
+    var v = {
+      bd: bd, sym: sy,
       mp: pct(r), sp: pct(r), bp: pct(r),
       issued: Math.floor(g.supply * (0.82 + r() * 0.17))
     };
+    if (g.tgs) {
+      var mods = g.mods || [], mod = null, pats = g.pats || [], pt = null;
+      for (i = 0; i < mods.length; i++) if (mods[i].name === l.m) mod = mods[i];
+      if (!mod && mods.length) mod = mods[hash(String(l.m) + num) % mods.length];
+      for (i = 0; i < pats.length; i++) if (pats[i].name === l.p) pt = pats[i];
+      if (!pt && pats.length) pt = pats[hash(String(l.p) + num) % pats.length];
+      v.mod = mod;
+      v.m = [mod ? mod.name : 'Original', '', ''];
+      if (pt) { v.patImg = pt.url; v.sym = [sy[0], pt.name]; }
+    } else {
+      var m = null;
+      for (i = 0; i < g.models.length; i++) if (g.models[i][0] === l.m) m = g.models[i];
+      if (!m) m = g.models[hash(String(l.m) + num) % g.models.length];
+      v.m = m;
+    }
+    return v;
   }
 
   /* ---------- стили ---------- */
@@ -279,7 +341,10 @@
     'background:var(--primary-color,#3390ec);color:#fff}' +
     '@media(max-width:520px){.dg-grid{grid-template-columns:repeat(2,1fr)}}' +
 
-    '.dg-lottie{width:100%;height:100%}' +
+    '.dg-lottie{position:relative;width:100%;height:100%}' +
+    '.dg-poster{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;z-index:1;pointer-events:none}' +
+    '.dg-pimg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:hidden}' +
+    '.dg-pimg img{position:absolute;filter:brightness(0) invert(1)}' +
     '.dg-miss{font-size:11px;text-align:center;color:#fff;opacity:.75;padding-top:42%}' +
 
     /* пункт в профиле */
@@ -295,18 +360,173 @@
   st.textContent = css;
   document.head.appendChild(st);
 
-  /* ---------- TGS: загрузка и воспроизведение ---------- */
-  var TGS_BASES = window.DG_TGS_BASES || [
-    'https://cdn.jsdelivr.net/gh/ssamy2/TelegramGiftsAssests@main/tgs/by_name/',
-    'https://raw.githubusercontent.com/ssamy2/TelegramGiftsAssests/main/tgs/by_name/'
-  ];
+  /* ---------- источник: репозиторий с ассетами ---------- */
+  var REPO = 'ssamy2/TelegramGiftsAssests', REF = 'main';
   var LOTTIE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/bodymovin/5.12.2/lottie.min.js';
   var PAKO_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js';
+  var DISC_KEY = 'dg-disc-v1';
+  var DISC = { t: 0, gifts: {}, bds: null };
+  var PATLIST = null;
+  var basePromise = null;
   var tgsText = {};
-  var tgsState = {};
   var scriptP = {};
   var checked = false;
 
+  (function () {
+    try {
+      var d = JSON.parse(localStorage.getItem(DISC_KEY) || 'null');
+      if (d && d.t && Date.now() - d.t < 864e5) DISC = { t: d.t, gifts: d.gifts || {}, bds: d.bds || null };
+    } catch (e) { /* нет кэша */ }
+  })();
+
+  function saveDisc() {
+    DISC.t = DISC.t || Date.now();
+    try { localStorage.setItem(DISC_KEY, JSON.stringify({ t: DISC.t, gifts: DISC.gifts, bds: DISC.bds })); } catch (e) { /* ok */ }
+  }
+
+  function cdn(path) {
+    return 'https://cdn.jsdelivr.net/gh/' + REPO + '@' + REF + '/' + path.split('/').map(encodeURIComponent).join('/');
+  }
+  function rawOf(url) {
+    return url.replace('https://cdn.jsdelivr.net/gh/' + REPO + '@' + REF + '/', 'https://raw.githubusercontent.com/' + REPO + '/' + REF + '/');
+  }
+  function apiJSON(url) {
+    return fetch(url, { headers: { Accept: 'application/vnd.github+json' } }).then(function (r) {
+      if (!r.ok) throw new Error('GitHub API ' + r.status);
+      return r.json();
+    });
+  }
+  function enc(path) { return path.split('/').map(encodeURIComponent).join('/'); }
+
+  /* все файлы папки репозитория (с вложенными): ['models/x/a.tgs', ...] */
+  function treeOf(dir) {
+    return apiJSON('https://api.github.com/repos/' + REPO + '/git/trees/' + REF + ':' + enc(dir) + '?recursive=1')
+      .then(function (d) {
+        return (d.tree || []).filter(function (e) { return e.type === 'blob'; }).map(function (e) { return dir + '/' + e.path; });
+      })
+      .catch(function () {
+        return apiJSON('https://api.github.com/repos/' + REPO + '/contents/' + enc(dir) + '?ref=' + REF)
+          .then(function (items) { return items.filter(function (e) { return e.type === 'file'; }).map(function (e) { return e.path; }); });
+      });
+  }
+
+  var EXT = /\.(tgs|webp|png|jpe?g)$/i;
+  var GENERIC = /^(model|sticker|animation|anim|preview|image|img|icon|default|original|\d+)$/i;
+  function stemOf(f) { return f.replace(/\.[^.]+$/, ''); }
+  function norm(x) { return x.toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function pretty(x) {
+    return x.replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\b([a-z])/g, function (c) { return c.toUpperCase(); });
+  }
+
+  /* файлы моделей -> [{name, tgs, webp}], одна запись на разновидность */
+  function parseModels(paths, dir) {
+    var map = {}, order = [];
+    paths.forEach(function (pth) {
+      if (!EXT.test(pth)) return;
+      var parts = pth.slice(dir.length + 1).split('/');
+      var file = parts[parts.length - 1], stem = stemOf(file);
+      var key = GENERIC.test(stem) && parts.length > 1 ? parts[parts.length - 2] : stem;
+      key = key.replace(/@\dx$/i, '');
+      var kl = key.toLowerCase();
+      if (!map[kl]) { map[kl] = { name: pretty(key) }; order.push(kl); }
+      var ext = file.split('.').pop().toLowerCase();
+      if (ext === 'tgs') { if (!map[kl].tgs) map[kl].tgs = cdn(pth); }
+      else if (!map[kl].webp) map[kl].webp = cdn(pth);
+    });
+    return order.map(function (k) { return map[k]; });
+  }
+
+  function parsePatterns(g) {
+    var key = norm(g.tgs), seen = {}, out = [];
+    (PATLIST || []).forEach(function (pth) {
+      if (norm(pth).indexOf(key) < 0) return;
+      var parts = pth.split('/'), stem = stemOf(parts[parts.length - 1]);
+      var nm = GENERIC.test(stem) && parts.length > 1 ? parts[parts.length - 2] : stem;
+      if (seen[nm.toLowerCase()]) return;
+      seen[nm.toLowerCase()] = 1;
+      out.push({ name: pretty(nm), url: cdn(pth) });
+    });
+    return out;
+  }
+
+  /* фоны из папки backdrops (json с цветами центра и края) */
+  function colorOf(x) {
+    if (typeof x === 'number') return '#' + ('000000' + (x & 0xffffff).toString(16)).slice(-6);
+    if (typeof x === 'string') {
+      if (/^#?[0-9a-f]{6}$/i.test(x)) return x.charAt(0) === '#' ? x : '#' + x;
+      if (/^(rgb|hsl)/i.test(x)) return x;
+    }
+    return null;
+  }
+  function walkColors(o, keyName, out) {
+    if (Array.isArray(o)) { o.forEach(function (x) { walkColors(x, '', out); }); return; }
+    if (!o || typeof o !== 'object') return;
+    var c = null, e = null, n = null;
+    Object.keys(o).forEach(function (k) {
+      var kl = k.toLowerCase().replace(/[^a-z]/g, '');
+      if (kl.indexOf('center') >= 0) c = colorOf(o[k]);
+      else if (kl.indexOf('edge') >= 0) e = colorOf(o[k]);
+      else if ((kl === 'name' || kl === 'title') && typeof o[k] === 'string') n = o[k];
+    });
+    if (c && e) { out.push([n || keyName || ('Backdrop ' + (out.length + 1)), c, e]); return; }
+    Object.keys(o).forEach(function (k) { walkColors(o[k], k, out); });
+  }
+  function discoverBackdrops() {
+    return treeOf('backdrops').then(function (paths) {
+      var js = paths.filter(function (q) { return /\.json$/i.test(q); }).slice(0, 6);
+      return Promise.all(js.map(function (q) {
+        return fetch(cdn(q)).then(function (r) { return r.json(); }).catch(function () { return null; });
+      }));
+    }).then(function (docs) {
+      var out = [], seen = {};
+      docs.forEach(function (d) { if (d) walkColors(d, '', out); });
+      return out.filter(function (b) {
+        var k = b[0] + b[1] + b[2];
+        if (seen[k]) return false;
+        seen[k] = 1;
+        return true;
+      });
+    });
+  }
+
+  function ensureBase() {
+    if (basePromise) return basePromise;
+    var needB = !(DISC.bds && DISC.bds.length);
+    var needP = GIFTS.some(function (g) { return g.tgs && !DISC.gifts[g.id]; });
+    basePromise = Promise.all([
+      needB ? discoverBackdrops().catch(function () { return []; }) : Promise.resolve(DISC.bds),
+      needP ? treeOf('patterns').catch(function () { return []; }) : Promise.resolve([])
+    ]).then(function (r) {
+      if (needB) { DISC.bds = r[0]; if (r[0].length) saveDisc(); }
+      PATLIST = r[1].filter(function (x) { return /\.(webp|png|svg|jpe?g)$/i.test(x); });
+    });
+    return basePromise;
+  }
+
+  /* все доступные разновидности модели подарка и подходящие узоры */
+  function ensureGift(g) {
+    if (!g.tgs) return Promise.resolve();
+    if (g._p) return g._p;
+    g._p = ensureBase().then(function () {
+      var c = DISC.gifts[g.id];
+      if (c) { g.mods = c.mods; g.pats = c.pats; return; }
+      var dir = 'models/' + g.tgs, failed = false;
+      return treeOf(dir).then(function (paths) { return parseModels(paths, dir); }).catch(function () {
+        failed = true;
+        return [];
+      }).then(function (mods) {
+        if (!mods.length) {
+          mods = [{ name: 'Original', tgs: cdn('tgs/by_name/' + g.tgs + '.tgs'), webp: cdn('webp/by_name/' + g.tgs + '.webp') }];
+        }
+        g.mods = mods;
+        g.pats = parsePatterns(g);
+        if (!failed) { DISC.gifts[g.id] = { mods: g.mods, pats: g.pats }; saveDisc(); }
+      });
+    });
+    return g._p;
+  }
+
+  /* ---------- TGS: загрузка и воспроизведение ---------- */
   function loadScript(url) {
     if (!scriptP[url]) {
       scriptP[url] = new Promise(function (res, rej) {
@@ -330,31 +550,22 @@
     return loadScript(PAKO_URL).then(function () { return window.pako.ungzip(u8, { to: 'string' }); });
   }
 
-  function giftById(id) {
-    for (var i = 0; i < GIFTS.length; i++) if (GIFTS[i].id === id) return GIFTS[i];
-    return null;
-  }
-
-  function fetchTGS(g) {
-    if (tgsText[g.id]) return tgsText[g.id];
-    var urls = g.url ? [g.url] : TGS_BASES.map(function (b) { return b + g.tgs + '.tgs'; });
-    tgsText[g.id] = (function tryNext(i) {
-      if (i >= urls.length) return Promise.reject(new Error('нет файла ' + g.tgs + '.tgs'));
+  function fetchTGS(url) {
+    if (tgsText[url]) return tgsText[url];
+    var urls = [url, rawOf(url)];
+    tgsText[url] = (function tryNext(i) {
+      if (i >= urls.length) return Promise.reject(new Error('нет файла ' + url));
       return fetch(urls[i]).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.arrayBuffer();
       }).then(gunzip).then(function (txt) {
         var d = JSON.parse(txt);
         if (!d || !d.layers) throw new Error('это не lottie');
-        tgsState[g.id] = 'ok';
         return txt;
       }).catch(function () { return tryNext(i + 1); });
-    })(0).catch(function (e) {
-      tgsState[g.id] = 'missing';
-      delete tgsText[g.id];
-      throw e;
-    });
-    return tgsText[g.id];
+    })(0);
+    tgsText[url].catch(function () { delete tgsText[url]; });
+    return tgsText[url];
   }
 
   var io = ('IntersectionObserver' in window) ? new IntersectionObserver(function (ents) {
@@ -369,9 +580,14 @@
     var list = root.querySelectorAll('.dg-lottie:not([data-m])');
     Array.prototype.forEach.call(list, function (box) {
       box.setAttribute('data-m', '1');
-      var g = giftById(box.getAttribute('data-g'));
-      if (!g) return;
-      Promise.all([loadScript(LOTTIE_URL), fetchTGS(g)]).then(function (r) {
+      var url = box.getAttribute('data-tgs');
+      var poster = box.querySelector('.dg-poster');
+      if (poster) poster.onerror = function () { if (poster.parentNode) poster.parentNode.removeChild(poster); };
+      if (!url) {
+        if (!poster) box.innerHTML = '<div class="dg-miss">нет анимации</div>';
+        return;
+      }
+      Promise.all([loadScript(LOTTIE_URL), fetchTGS(url)]).then(function (r) {
         if (!box.isConnected) return;
         var anim = window.lottie.loadAnimation({
           container: box,
@@ -386,23 +602,37 @@
           }
         });
         box.__dgAnim = anim;
+        anim.addEventListener('DOMLoaded', function () {
+          setTimeout(function () { if (poster && poster.parentNode) poster.parentNode.removeChild(poster); }, 120);
+        });
         if (io) io.observe(box);
       }).catch(function (e) {
-        box.innerHTML = '<div class="dg-miss">нет анимации</div>';
-        console.warn('[demo-gifts] ' + g.name + ': ' + (e && e.message));
+        if (!box.querySelector('.dg-poster')) box.innerHTML = '<div class="dg-miss">нет анимации</div>';
+        console.warn('[demo-gifts] ' + url + ': ' + (e && e.message));
       });
     });
   }
 
+  /* самопроверка: что нашлось в репозитории для каждого подарка */
   function checkAll(quiet) {
     var list = GIFTS.filter(function (g) { return g.tgs; });
     return Promise.all(list.map(function (g) {
-      return fetchTGS(g).then(
-        function () { return { gift: g.name, file: g.tgs + '.tgs', status: 'ok' }; },
-        function () { return { gift: g.name, file: g.tgs + '.tgs', status: 'НЕТ ФАЙЛА' }; }
-      );
+      return ensureGift(g).then(function () {
+        var mods = g.mods || [];
+        var withTgs = mods.filter(function (x) { return x.tgs; });
+        var row = {
+          gift: g.name, file: g.tgs, models: mods.length, tgs: withTgs.length,
+          webp: mods.filter(function (x) { return x.webp; }).length, patterns: (g.pats || []).length, status: ''
+        };
+        if (!withTgs.length) { row.status = 'НЕТ TGS'; return row; }
+        return fetchTGS(withTgs[0].tgs).then(
+          function () { row.status = 'ok'; return row; },
+          function () { row.status = 'НЕТ ФАЙЛА'; return row; }
+        );
+      });
     })).then(function (rows) {
       console.table(rows);
+      console.log('[demo-gifts] фоны: ' + bdList().length + (DISC.bds && DISC.bds.length >= 4 ? ' (из репозитория)' : ' (встроенные)'));
       var bad = rows.filter(function (r) { return r.status !== 'ok'; }).map(function (r) { return r.gift; });
       if (!quiet && bad.length) toast('Нет анимации: ' + bad.join(', '));
       return rows;
@@ -412,7 +642,11 @@
   /* ---------- арт ---------- */
   var uid = 0;
   function modelSVG(g, v) {
-    if (g.tgs) return '<div class="dg-lottie" data-g="' + g.id + '"></div>';
+    if (g.tgs) {
+      var mod = v.mod || {};
+      return '<div class="dg-lottie" data-tgs="' + (mod.tgs || '') + '" data-webp="' + (mod.webp || '') + '">' +
+        (mod.webp ? '<img class="dg-poster" src="' + mod.webp + '" alt="" draggable="false">' : '') + '</div>';
+    }
     var u = 'dgm' + (++uid);
     return '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs>' +
       '<linearGradient id="' + u + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + v.m[1] + '"/>' +
@@ -435,12 +669,29 @@
       'xmlns="http://www.w3.org/2000/svg">' + out + '</svg>';
   }
 
+  /* узор из картинок репозитория (белые силуэты), если они найдены */
+  function patImgHTML(url, w, h) {
+    var out = '', step = 38, row = 0, x, y;
+    for (y = 8; y < h + step; y += step, row++) {
+      for (x = (row % 2 ? step / 2 : 0) + 6; x < w + step; x += step) {
+        var k = Math.floor(x * 7 + y * 13) % 5, sz = 16 + k * 2;
+        out += '<img src="' + url + '" alt="" draggable="false" style="left:' + (x / w * 100).toFixed(2) + '%;top:' +
+          (y / h * 100).toFixed(2) + '%;width:' + sz + 'px;height:' + sz + 'px;opacity:' + (0.12 + k * 0.02).toFixed(2) +
+          ';transform:translate(-50%,-50%) rotate(' + ((k - 2) * 14) + 'deg)">';
+      }
+    }
+    return '<div class="dg-pimg">' + out + '</div>';
+  }
+  function patV(v, w, h) {
+    return v.patImg ? patImgHTML(v.patImg, w, h) : pat(v.sym[0], w, h);
+  }
+
   function bgOf(v) {
     return 'radial-gradient(circle at 50% 40%,' + v.bd[1] + ' 0%,' + v.bd[2] + ' 100%)';
   }
 
   function artHTML(g, v, w, h, ms) {
-    return '<div class="dg-art" style="background:' + bgOf(v) + '">' + pat(v.sym[0], w, h) +
+    return '<div class="dg-art" style="background:' + bgOf(v) + '">' + patV(v, w, h) +
       '<div class="dg-mdl" style="width:' + ms + 'px;height:' + ms + 'px;margin:-' + (ms / 2 + 4) + 'px 0 0 -' + (ms / 2) + 'px">' +
       modelSVG(g, v) + '</div></div>';
   }
@@ -468,13 +719,13 @@
 
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 
-  function chatCardHTML(g, num, isOut) {
-    var v = variant(g, num);
+  function chatCardHTML(g, num, isOut, given) {
+    var v = variant(g, num, given);
     var peer = peerName();
     var title = isOut ? (peer ? 'Подарок для ' + esc(peer) : 'Ваш подарок') : (peer ? 'Подарок от ' + esc(peer) : 'Вам подарок');
     var svc = isOut ? 'Вы отправили подарок' : 'Вам отправили подарок';
     return '<div class="dg-svc">' + svc + '</div>' +
-      '<div class="dg-gc" style="background:' + bgOf(v) + '">' + pat(v.sym[0], 226, 330) +
+      '<div class="dg-gc" style="background:' + bgOf(v) + '">' + patV(v, 226, 330) +
       '<div class="dg-ribw"><div class="dg-rib">подарок</div></div>' +
       '<div class="dg-gc-model">' + modelSVG(g, v) + '</div>' +
       '<div class="dg-gc-title">' + title + '</div>' +
@@ -495,6 +746,16 @@
     return s;
   }
 
+  /* "Model: X · Backdrop: Y · Pattern: Z" из текста сообщения */
+  function parseTail(tail) {
+    var out = {}, map = { model: 'm', backdrop: 'b', pattern: 'p' };
+    (tail || '').split('·').forEach(function (part) {
+      var mm = /^\s*(Model|Backdrop|Pattern):\s*(.+?)\s*$/i.exec(part);
+      if (mm) out[map[mm[1].toLowerCase()]] = mm[2];
+    });
+    return out;
+  }
+
   function processMessage(el) {
     if (el.getAttribute('data-dg-done')) return;
     var m = RE.exec(textOf(el));
@@ -502,28 +763,33 @@
     var g = byName(m[1].trim());
     if (!g) return;
     var num = parseInt(m[2], 10);
+    var given = parseTail(m[3]);
 
     el.setAttribute('data-dg-done', '1');
     var b = el.closest ? el.closest('.bubble') : null;
-    if (b) b.classList.add('dg-bubble');
     var isOut = !!(b && b.classList.contains('is-out'));
 
-    Array.prototype.slice.call(el.childNodes).forEach(function (node) {
-      if (node.nodeType === 3) node.parentNode.removeChild(node);
-      else if (node.nodeType === 1 && !(node.classList && node.classList.contains('time'))) node.style.display = 'none';
-    });
+    Promise.all([ensureBase(), ensureGift(g)]).catch(function () { /* покажем то, что есть */ }).then(function () {
+      if (!el.isConnected) { el.removeAttribute('data-dg-done'); return; }
+      if (b) b.classList.add('dg-bubble');
 
-    var wrap = document.createElement('div');
-    wrap.innerHTML = chatCardHTML(g, num, isOut);
-    var svc = wrap.firstChild, card = wrap.lastChild;
-    card.addEventListener('click', function (e) {
-      e.stopPropagation();
-      showDetail(g, num, false);
+      Array.prototype.slice.call(el.childNodes).forEach(function (node) {
+        if (node.nodeType === 3) node.parentNode.removeChild(node);
+        else if (node.nodeType === 1 && !(node.classList && node.classList.contains('time'))) node.style.display = 'none';
+      });
+
+      var wrap = document.createElement('div');
+      wrap.innerHTML = chatCardHTML(g, num, isOut, given);
+      var svc = wrap.firstChild, card = wrap.lastChild;
+      card.addEventListener('click', function (e) {
+        e.stopPropagation();
+        showDetail(g, num, false, given);
+      });
+      tilt(card);
+      el.insertBefore(card, el.firstChild);
+      el.insertBefore(svc, el.firstChild);
+      mountLotties(el);
     });
-    tilt(card);
-    el.insertBefore(card, el.firstChild);
-    el.insertBefore(svc, el.firstChild);
-    mountLotties(el);
   }
 
   /* ---------- окна ---------- */
@@ -547,8 +813,18 @@
   function showCatalog() {
     var dlg = openOverlay(true);
     var peer = peerName();
-    var html = '<div class="dg-head"><span>' + (peer ? 'Подарок для ' + esc(peer) : 'Подарки') +
-      '</span><button class="dg-hx">✕</button></div><div class="dg-grid">';
+    var title = peer ? 'Подарок для ' + esc(peer) : 'Подарки';
+    dlg.innerHTML = '<div class="dg-head"><span>' + title + '</span><button class="dg-hx">✕</button></div>' +
+      '<div class="dg-note" style="padding:28px 16px">Загрузка…</div>';
+    dlg.querySelector('.dg-hx').onclick = closeSheet;
+    Promise.all(GIFTS.map(function (g) { return ensureGift(g); })).catch(function () { /* ok */ }).then(function () {
+      if (!overlay || overlay.firstChild !== dlg) return;
+      renderCatalog(dlg, title);
+    });
+  }
+
+  function renderCatalog(dlg, title) {
+    var html = '<div class="dg-head"><span>' + title + '</span><button class="dg-hx">✕</button></div><div class="dg-grid">';
     GIFTS.forEach(function (g, i) {
       var v = variant(g, 100 + i);
       html += '<div class="dg-cell" data-i="' + i + '"><div class="dg-cell-art">' + artHTML(g, v, 160, 140, 84) +
@@ -561,15 +837,13 @@
     dlg.querySelector('.dg-hx').onclick = closeSheet;
     Array.prototype.forEach.call(dlg.querySelectorAll('.dg-cell'), function (c) {
       c.onclick = function () {
-        var gg = GIFTS[+c.getAttribute('data-i')];
-        if (gg.tgs && tgsState[gg.id] === 'missing') { toast('Для «' + gg.name + '» нет файла анимации'); return; }
-        showDetail(gg, Math.floor(Math.random() * 9999) + 1, true);
+        showDetail(GIFTS[+c.getAttribute('data-i')], Math.floor(Math.random() * 9999) + 1, true);
       };
     });
   }
 
-  function showDetail(g, num, canSend) {
-    var v = variant(g, num);
+  function showDetail(g, num, canSend, given) {
+    var v = variant(g, num, given);
     var dlg = openOverlay(false);
     var peer = peerName();
     var rows = '';
@@ -608,7 +882,9 @@
   }
 
   function sendGift(g, num) {
-    var text = 'Подарок: ' + g.name + ' #' + num + ' · демо';
+    var lk = lookFor(g, num);
+    var text = 'Подарок: ' + g.name + ' #' + num + ' · демо · Model: ' + lk.m + ' · Backdrop: ' + lk.b +
+      (lk.p ? ' · Pattern: ' + lk.p : '');
     var inp = Array.prototype.slice.call(document.querySelectorAll('.input-message-input')).filter(visible)[0];
     if (!inp) { toast('Сначала открой чат'); return; }
     inp.focus();
@@ -704,5 +980,9 @@
   new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
   scheduleScan();
 
-  window.demoGifts = { open: showCatalog, check: checkAll };
+  window.demoGifts = {
+    open: showCatalog,
+    check: checkAll,
+    _t: { parseModels: parseModels, walkColors: walkColors, parseTail: parseTail, RE: RE, lookFor: lookFor, variant: variant, GIFTS: GIFTS }
+  };
 })();
