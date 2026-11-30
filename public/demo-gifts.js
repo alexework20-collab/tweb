@@ -122,8 +122,10 @@
 
   /* анимированные подарки: файлы TGS берутся из репозитория ssamy2/TelegramGiftsAssests (tgs/by_name/<short>.tgs) */
   var TGS_SYMS = [['✦', 'Sparkle'], ['★', 'Star'], ['◆', 'Gem']];
-  function tgsGift(id, name, file) {
-    return { id: id, name: name, tgs: file, price: 5000, supply: 10000,
+  function tgsGift(id, name, file, dyn) {
+    var h = hash(file);
+    return { id: id, name: name, tgs: file, core: !dyn,
+      price: dyn ? (1 + h % 18) * 500 : 5000, supply: dyn ? (1 + h % 40) * 1000 : 10000,
       models: [['Original', '', '']], syms: TGS_SYMS };
   }
 
@@ -292,7 +294,8 @@
     '.bubble.dg-bubble .message{padding:0!important;display:block!important;position:relative!important;min-width:0!important}' +
     '.bubble.dg-bubble .message .time{display:none!important}' +
     '.dg-svc{display:block;margin:4px auto 8px;width:fit-content;max-width:92%;padding:3px 12px;border-radius:14px;' +
-    'background:rgba(0,0,0,.3);color:#fff;font-size:13px;text-align:center}' +
+    'background:rgba(0,0,0,.3);color:#fff;font-size:14px;line-height:1.35;text-align:center;' +
+    'backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}' +
     '.dg-gc{position:relative;width:226px;max-width:100%;margin:0 auto;border-radius:22px;overflow:hidden;color:#fff;' +
     'text-align:center;padding:14px 12px 16px;cursor:pointer;user-select:none;-webkit-user-select:none;' +
     'box-shadow:0 0 0 4px rgba(255,255,255,.26);transition:transform .15s ease}' +
@@ -347,6 +350,32 @@
     '.dg-pimg img{position:absolute;filter:brightness(0) invert(1)}' +
     '.dg-miss{font-size:11px;text-align:center;color:#fff;opacity:.75;padding-top:42%}' +
 
+    /* каталог на чёрном фоне; сами подарки сохраняют свои NFT-фоны */
+    '.dg-dlg.dg-wide{background:#000;color:#fff}' +
+    '.dg-wide .dg-hx{color:#fff}' +
+    '.dg-wide .dg-note{color:#8e8e93}' +
+    '.dg-wide .dg-cell{background:#000;border:1px solid #1d1d20;border-radius:16px;padding:6px 6px 10px}' +
+    '.dg-wide .dg-cell-name{color:#fff}' +
+
+    /* получение подарка */
+    '.dg-rcv{position:fixed;left:0;top:0;right:0;bottom:0;z-index:10001;display:flex;flex-direction:column;align-items:center;' +
+    'justify-content:center;background:rgba(0,0,0,0);transition:background .45s ease;touch-action:none;' +
+    '-webkit-tap-highlight-color:transparent;overscroll-behavior:contain}' +
+    '.dg-rcv.on{background:rgba(0,0,0,.55)}' +
+    '.dg-conf{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}' +
+    '.dg-rcv-glow{position:absolute;left:50%;top:50%;width:90vmin;height:90vmin;margin:-45vmin 0 0 -45vmin;opacity:0;' +
+    'transform:scale(.6);transition:opacity .7s ease,transform .9s ease;pointer-events:none}' +
+    '.dg-rcv.on .dg-rcv-glow{opacity:.55;transform:scale(1)}' +
+    '.dg-rcv-box{position:relative;opacity:0;transform:scale(.45) translateY(24px);' +
+    'transition:transform .7s cubic-bezier(.2,1.25,.35,1),opacity .35s ease;filter:drop-shadow(0 12px 24px rgba(0,0,0,.45))}' +
+    '.dg-rcv.on .dg-rcv-box{opacity:1;transform:none}' +
+    '.dg-rcv.out .dg-rcv-box{opacity:0;transform:scale(1.08);transition:transform .45s ease,opacity .45s ease}' +
+    '.dg-rcv-cap{position:relative;margin-top:14px;color:#fff;font-weight:700;font-size:17px;text-align:center;opacity:0;' +
+    'transform:translateY(8px);transition:opacity .5s ease .25s,transform .5s ease .25s;text-shadow:0 1px 4px rgba(0,0,0,.5)}' +
+    '.dg-rcv.on .dg-rcv-cap{opacity:1;transform:none}' +
+    '.dg-rcv.out .dg-rcv-cap{opacity:0;transition:opacity .3s ease}' +
+    '.dg-rcv.out .dg-rcv-glow{opacity:0}' +
+
     /* пункт в профиле */
     '.dg-profile-btn{display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;padding:12px 16px;border:0;' +
     'background:transparent;cursor:pointer;font-size:16px;color:var(--primary-text-color,inherit);text-align:left}' +
@@ -364,24 +393,34 @@
   var REPO = 'ssamy2/TelegramGiftsAssests', REF = 'main';
   var LOTTIE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/bodymovin/5.12.2/lottie.min.js';
   var PAKO_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js';
-  var DISC_KEY = 'dg-disc-v1';
-  var DISC = { t: 0, gifts: {}, bds: null };
+  var DISC_KEY = 'dg-disc-v2';
+  var DISC = { t: 0, gifts: {}, bds: null, list: null };
   var PATLIST = null;
+  var MODIDX = null;
+  var MODPARTIAL = false;
   var basePromise = null;
   var tgsText = {};
   var scriptP = {};
   var checked = false;
+  var saveTimer = null;
 
   (function () {
     try {
       var d = JSON.parse(localStorage.getItem(DISC_KEY) || 'null');
-      if (d && d.t && Date.now() - d.t < 864e5) DISC = { t: d.t, gifts: d.gifts || {}, bds: d.bds || null };
+      if (d && d.t && Date.now() - d.t < 864e5) {
+        DISC = { t: d.t, gifts: d.gifts || {}, bds: d.bds || null, list: d.list || null };
+      }
     } catch (e) { /* нет кэша */ }
   })();
 
   function saveDisc() {
-    DISC.t = DISC.t || Date.now();
-    try { localStorage.setItem(DISC_KEY, JSON.stringify({ t: DISC.t, gifts: DISC.gifts, bds: DISC.bds })); } catch (e) { /* ok */ }
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      DISC.t = DISC.t || Date.now();
+      try {
+        localStorage.setItem(DISC_KEY, JSON.stringify({ t: DISC.t, gifts: DISC.gifts, bds: DISC.bds, list: DISC.list }));
+      } catch (e) { /* не влезло в хранилище: останется в памяти */ }
+    }, 400);
   }
 
   function cdn(path) {
@@ -398,15 +437,21 @@
   }
   function enc(path) { return path.split('/').map(encodeURIComponent).join('/'); }
 
-  /* все файлы папки репозитория (с вложенными): ['models/x/a.tgs', ...] */
+  /* все файлы папки репозитория (с вложенными). arr.partial = список может быть неполным */
   function treeOf(dir) {
     return apiJSON('https://api.github.com/repos/' + REPO + '/git/trees/' + REF + ':' + enc(dir) + '?recursive=1')
       .then(function (d) {
-        return (d.tree || []).filter(function (e) { return e.type === 'blob'; }).map(function (e) { return dir + '/' + e.path; });
+        var arr = (d.tree || []).filter(function (e) { return e.type === 'blob'; }).map(function (e) { return dir + '/' + e.path; });
+        arr.partial = !!d.truncated;
+        return arr;
       })
       .catch(function () {
         return apiJSON('https://api.github.com/repos/' + REPO + '/contents/' + enc(dir) + '?ref=' + REF)
-          .then(function (items) { return items.filter(function (e) { return e.type === 'file'; }).map(function (e) { return e.path; }); });
+          .then(function (items) {
+            var arr = items.filter(function (e) { return e.type === 'file'; }).map(function (e) { return e.path; });
+            arr.partial = true;
+            return arr;
+          });
       });
   }
 
@@ -418,7 +463,7 @@
     return x.replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\b([a-z])/g, function (c) { return c.toUpperCase(); });
   }
 
-  /* файлы моделей -> [{name, tgs, webp}], одна запись на разновидность */
+  /* файлы моделей -> [{name, tgs, webp, tp, wp}], одна запись на разновидность */
   function parseModels(paths, dir) {
     var map = {}, order = [];
     paths.forEach(function (pth) {
@@ -430,8 +475,8 @@
       var kl = key.toLowerCase();
       if (!map[kl]) { map[kl] = { name: pretty(key) }; order.push(kl); }
       var ext = file.split('.').pop().toLowerCase();
-      if (ext === 'tgs') { if (!map[kl].tgs) map[kl].tgs = cdn(pth); }
-      else if (!map[kl].webp) map[kl].webp = cdn(pth);
+      if (ext === 'tgs') { if (!map[kl].tgs) { map[kl].tgs = cdn(pth); map[kl].tp = pth; } }
+      else if (!map[kl].webp) { map[kl].webp = cdn(pth); map[kl].wp = pth; }
     });
     return order.map(function (k) { return map[k]; });
   }
@@ -444,7 +489,7 @@
       var nm = GENERIC.test(stem) && parts.length > 1 ? parts[parts.length - 2] : stem;
       if (seen[nm.toLowerCase()]) return;
       seen[nm.toLowerCase()] = 1;
-      out.push({ name: pretty(nm), url: cdn(pth) });
+      out.push({ name: pretty(nm), url: cdn(pth), path: pth });
     });
     return out;
   }
@@ -489,42 +534,121 @@
     });
   }
 
+  /* список всех NFT-подарков из Gifts_Details.json: [[название, short_name], ...] */
+  function walkList(o, out, seen) {
+    if (Array.isArray(o)) { o.forEach(function (x) { walkList(x, out, seen); }); return; }
+    if (!o || typeof o !== 'object') return;
+    var sn = o.short_name || o.shortName || o.shortname;
+    if (typeof sn === 'string' && sn) {
+      if (!seen[sn]) { seen[sn] = 1; out.push([String(o.name || o.title || pretty(sn)), sn]); }
+      return;
+    }
+    Object.keys(o).forEach(function (k) { walkList(o[k], out, seen); });
+  }
+
+  /* добавляет найденные подарки в каталог после основных семи; нарисованные дубликаты заменяются оригиналами */
+  function addList(list) {
+    var have = {}, names = {}, add = [];
+    GIFTS.forEach(function (g) { if (g.tgs) have[g.tgs] = 1; });
+    list.forEach(function (x) {
+      if (have[x[1]]) return;
+      have[x[1]] = 1;
+      add.push(tgsGift('g-' + x[1], x[0], x[1], true));
+    });
+    add.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+    var at = 0;
+    while (at < GIFTS.length && GIFTS[at].core) at++;
+    Array.prototype.splice.apply(GIFTS, [at, 0].concat(add));
+    GIFTS.forEach(function (g) { if (g.tgs) names[g.name.toLowerCase()] = 1; });
+    for (var i = GIFTS.length - 1; i >= 0; i--) {
+      if (!GIFTS[i].tgs && names[GIFTS[i].name.toLowerCase()]) GIFTS.splice(i, 1);
+    }
+  }
+
+  function loadList() {
+    if (DISC.list && DISC.list.length) { addList(DISC.list); return Promise.resolve(); }
+    return fetch(cdn('Gifts_Details.json')).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (doc) {
+      var out = [];
+      walkList(doc, out, {});
+      if (out.length) { DISC.list = out; saveDisc(); }
+      addList(out);
+    }).catch(function (e) {
+      console.warn('[demo-gifts] список подарков не загрузился: ' + (e && e.message));
+    });
+  }
+
+  function indexModels(paths) {
+    var idx = {};
+    paths.forEach(function (pth) {
+      var short = pth.split('/')[1];
+      if (!short) return;
+      (idx[short] || (idx[short] = [])).push(pth);
+    });
+    return idx;
+  }
+
   function ensureBase() {
     if (basePromise) return basePromise;
-    var needB = !(DISC.bds && DISC.bds.length);
-    var needP = GIFTS.some(function (g) { return g.tgs && !DISC.gifts[g.id]; });
-    basePromise = Promise.all([
-      needB ? discoverBackdrops().catch(function () { return []; }) : Promise.resolve(DISC.bds),
-      needP ? treeOf('patterns').catch(function () { return []; }) : Promise.resolve([])
-    ]).then(function (r) {
-      if (needB) { DISC.bds = r[0]; if (r[0].length) saveDisc(); }
+    basePromise = loadList().then(function () {
+      var needB = !(DISC.bds && DISC.bds.length);
+      var needG = GIFTS.some(function (g) { return g.tgs && !DISC.gifts[g.id]; });
+      return Promise.all([
+        needB ? discoverBackdrops().catch(function () { return []; }) : Promise.resolve(DISC.bds),
+        needG ? treeOf('patterns').catch(function () { return []; }) : Promise.resolve([]),
+        needG ? treeOf('models').catch(function () { return null; }) : Promise.resolve(null)
+      ]);
+    }).then(function (r) {
+      if (!(DISC.bds && DISC.bds.length)) { DISC.bds = r[0]; if (r[0].length) saveDisc(); }
       PATLIST = r[1].filter(function (x) { return /\.(webp|png|svg|jpe?g)$/i.test(x); });
+      if (r[2]) { MODIDX = indexModels(r[2]); MODPARTIAL = !!r[2].partial; }
     });
     return basePromise;
   }
 
-  /* все доступные разновидности модели подарка и подходящие узоры */
-  function ensureGift(g) {
+  function inflate(g, c) {
+    g.mods = c.m.map(function (x) {
+      return { name: x[0], tp: x[1] || undefined, wp: x[2] || undefined,
+        tgs: x[1] ? cdn(x[1]) : undefined, webp: x[2] ? cdn(x[2]) : undefined };
+    });
+    g.pats = c.p.map(function (x) { return { name: x[0], path: x[1], url: cdn(x[1]) }; });
+  }
+
+  /* все доступные разновидности модели подарка и подходящие узоры. deep: подробный поиск для одного подарка */
+  function ensureGift(g, deep) {
     if (!g.tgs) return Promise.resolve();
-    if (g._p) return g._p;
+    if (g._p && !(deep && g._shallow)) return g._p;
+    g._shallow = false;
     g._p = ensureBase().then(function () {
       var c = DISC.gifts[g.id];
-      if (c) { g.mods = c.mods; g.pats = c.pats; return; }
-      var dir = 'models/' + g.tgs, failed = false;
-      return treeOf(dir).then(function (paths) { return parseModels(paths, dir); }).catch(function () {
-        failed = true;
-        return [];
-      }).then(function (mods) {
+      if (c) { inflate(g, c); return; }
+      var dir = 'models/' + g.tgs, have = MODIDX && MODIDX[g.tgs], src;
+      if (have && have.length) src = Promise.resolve({ paths: have, failed: false });
+      else if (MODIDX && !MODPARTIAL) src = Promise.resolve({ paths: [], failed: false });
+      else if (MODIDX && MODPARTIAL && !deep && !g.core) { g._shallow = true; src = Promise.resolve({ paths: [], failed: true }); }
+      else src = treeOf(dir).then(function (p) { return { paths: p, failed: false }; }, function () { return { paths: [], failed: true }; });
+      return src.then(function (r) {
+        var mods = parseModels(r.paths, dir);
         if (!mods.length) {
-          mods = [{ name: 'Original', tgs: cdn('tgs/by_name/' + g.tgs + '.tgs'), webp: cdn('webp/by_name/' + g.tgs + '.webp') }];
+          var tp = 'tgs/by_name/' + g.tgs + '.tgs', wp = 'webp/by_name/' + g.tgs + '.webp';
+          mods = [{ name: 'Original', tp: tp, wp: wp, tgs: cdn(tp), webp: cdn(wp) }];
         }
         g.mods = mods;
         g.pats = parsePatterns(g);
-        if (!failed) { DISC.gifts[g.id] = { mods: g.mods, pats: g.pats }; saveDisc(); }
+        if (!r.failed) {
+          DISC.gifts[g.id] = {
+            m: g.mods.map(function (x) { return [x.name, x.tp || 0, x.wp || 0]; }),
+            p: g.pats.map(function (x) { return [x.name, x.path]; })
+          };
+          saveDisc();
+        }
       });
     });
     return g._p;
   }
+  function ensureDeep(g) { return ensureGift(g, true); }
 
   /* ---------- TGS: загрузка и воспроизведение ---------- */
   function loadScript(url) {
@@ -576,63 +700,87 @@
     });
   }, { threshold: 0.05 }) : null;
 
+  /* в каталоге анимация создаётся только когда карточка попала на экран */
+  var lazyIO = ('IntersectionObserver' in window) ? new IntersectionObserver(function (ents) {
+    ents.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      lazyIO.unobserve(e.target);
+      mountOne(e.target);
+    });
+  }, { rootMargin: '120px' }) : null;
+
+  function mountOne(box) {
+    var url = box.getAttribute('data-tgs');
+    var poster = box.querySelector('.dg-poster');
+    if (poster) poster.onerror = function () { if (poster.parentNode) poster.parentNode.removeChild(poster); };
+    if (!url) {
+      if (!poster) box.innerHTML = '<div class="dg-miss">нет анимации</div>';
+      return;
+    }
+    Promise.all([loadScript(LOTTIE_URL), fetchTGS(url)]).then(function (r) {
+      if (!box.isConnected) return;
+      var anim = window.lottie.loadAnimation({
+        container: box,
+        renderer: 'canvas',
+        loop: true,
+        autoplay: !io,
+        animationData: JSON.parse(r[1]),
+        rendererSettings: {
+          clearCanvas: true,
+          preserveAspectRatio: 'xMidYMid meet',
+          dpr: Math.min(window.devicePixelRatio || 1, 2)
+        }
+      });
+      box.__dgAnim = anim;
+      anim.addEventListener('DOMLoaded', function () {
+        setTimeout(function () { if (poster && poster.parentNode) poster.parentNode.removeChild(poster); }, 120);
+      });
+      if (io) io.observe(box);
+    }).catch(function (e) {
+      if (!box.querySelector('.dg-poster')) box.innerHTML = '<div class="dg-miss">нет анимации</div>';
+      console.warn('[demo-gifts] ' + url + ': ' + (e && e.message));
+    });
+  }
+
   function mountLotties(root) {
     var list = root.querySelectorAll('.dg-lottie:not([data-m])');
     Array.prototype.forEach.call(list, function (box) {
       box.setAttribute('data-m', '1');
-      var url = box.getAttribute('data-tgs');
-      var poster = box.querySelector('.dg-poster');
-      if (poster) poster.onerror = function () { if (poster.parentNode) poster.parentNode.removeChild(poster); };
-      if (!url) {
-        if (!poster) box.innerHTML = '<div class="dg-miss">нет анимации</div>';
-        return;
-      }
-      Promise.all([loadScript(LOTTIE_URL), fetchTGS(url)]).then(function (r) {
-        if (!box.isConnected) return;
-        var anim = window.lottie.loadAnimation({
-          container: box,
-          renderer: 'canvas',
-          loop: true,
-          autoplay: !io,
-          animationData: JSON.parse(r[1]),
-          rendererSettings: {
-            clearCanvas: true,
-            preserveAspectRatio: 'xMidYMid meet',
-            dpr: Math.min(window.devicePixelRatio || 1, 2)
-          }
-        });
-        box.__dgAnim = anim;
-        anim.addEventListener('DOMLoaded', function () {
-          setTimeout(function () { if (poster && poster.parentNode) poster.parentNode.removeChild(poster); }, 120);
-        });
-        if (io) io.observe(box);
-      }).catch(function (e) {
-        if (!box.querySelector('.dg-poster')) box.innerHTML = '<div class="dg-miss">нет анимации</div>';
-        console.warn('[demo-gifts] ' + url + ': ' + (e && e.message));
-      });
+      if (box.getAttribute('data-lazy') && lazyIO) lazyIO.observe(box);
+      else mountOne(box);
     });
   }
 
-  /* самопроверка: что нашлось в репозитории для каждого подарка */
+  function destroyLotties(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('.dg-lottie'), function (box) {
+      if (io) io.unobserve(box);
+      if (box.__dgAnim) { try { box.__dgAnim.destroy(); } catch (e) { /* ok */ } box.__dgAnim = null; }
+    });
+  }
+
+  /* самопроверка: что нашлось в репозитории для основных подарков */
   function checkAll(quiet) {
-    var list = GIFTS.filter(function (g) { return g.tgs; });
-    return Promise.all(list.map(function (g) {
-      return ensureGift(g).then(function () {
-        var mods = g.mods || [];
-        var withTgs = mods.filter(function (x) { return x.tgs; });
-        var row = {
-          gift: g.name, file: g.tgs, models: mods.length, tgs: withTgs.length,
-          webp: mods.filter(function (x) { return x.webp; }).length, patterns: (g.pats || []).length, status: ''
-        };
-        if (!withTgs.length) { row.status = 'НЕТ TGS'; return row; }
-        return fetchTGS(withTgs[0].tgs).then(
-          function () { row.status = 'ok'; return row; },
-          function () { row.status = 'НЕТ ФАЙЛА'; return row; }
-        );
-      });
-    })).then(function (rows) {
+    var list = GIFTS.filter(function (g) { return g.core; });
+    return ensureBase().then(function () {
+      return Promise.all(list.map(function (g) {
+        return ensureDeep(g).then(function () {
+          var mods = g.mods || [];
+          var withTgs = mods.filter(function (x) { return x.tgs; });
+          var row = {
+            gift: g.name, file: g.tgs, models: mods.length, tgs: withTgs.length,
+            webp: mods.filter(function (x) { return x.webp; }).length, patterns: (g.pats || []).length, status: ''
+          };
+          if (!withTgs.length) { row.status = 'НЕТ TGS'; return row; }
+          return fetchTGS(withTgs[0].tgs).then(
+            function () { row.status = 'ok'; return row; },
+            function () { row.status = 'НЕТ ФАЙЛА'; return row; }
+          );
+        });
+      }));
+    }).then(function (rows) {
       console.table(rows);
-      console.log('[demo-gifts] фоны: ' + bdList().length + (DISC.bds && DISC.bds.length >= 4 ? ' (из репозитория)' : ' (встроенные)'));
+      console.log('[demo-gifts] подарков в каталоге: ' + GIFTS.length + ', фонов: ' + bdList().length +
+        (DISC.bds && DISC.bds.length >= 4 ? ' (из репозитория)' : ' (встроенные)'));
       var bad = rows.filter(function (r) { return r.status !== 'ok'; }).map(function (r) { return r.gift; });
       if (!quiet && bad.length) toast('Нет анимации: ' + bad.join(', '));
       return rows;
@@ -645,7 +793,7 @@
     if (g.tgs) {
       var mod = v.mod || {};
       return '<div class="dg-lottie" data-tgs="' + (mod.tgs || '') + '" data-webp="' + (mod.webp || '') + '">' +
-        (mod.webp ? '<img class="dg-poster" src="' + mod.webp + '" alt="" draggable="false">' : '') + '</div>';
+        (mod.webp ? '<img class="dg-poster" src="' + mod.webp + '" alt="" draggable="false" loading="lazy">' : '') + '</div>';
     }
     var u = 'dgm' + (++uid);
     return '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs>' +
@@ -719,11 +867,12 @@
 
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 
-  function chatCardHTML(g, num, isOut, given) {
+  function chatCardHTML(g, num, isOut, given, sender) {
     var v = variant(g, num, given);
     var peer = peerName();
     var title = isOut ? (peer ? 'Подарок для ' + esc(peer) : 'Ваш подарок') : (peer ? 'Подарок от ' + esc(peer) : 'Вам подарок');
-    var svc = isOut ? 'Вы отправили подарок' : 'Вам отправили подарок';
+    var svc = isOut ? 'Вы отправили подарок'
+      : (sender ? esc(sender) + ' отправил вам уникальный коллекционный подарок' : 'Вам отправили уникальный коллекционный подарок');
     return '<div class="dg-svc">' + svc + '</div>' +
       '<div class="dg-gc" style="background:' + bgOf(v) + '">' + patV(v, 226, 330) +
       '<div class="dg-ribw"><div class="dg-rib">подарок</div></div>' +
@@ -756,39 +905,253 @@
     return out;
   }
 
-  function processMessage(el) {
+  /* ---------- получение подарка выполняется один раз ---------- */
+  var PLAYED_KEY = 'dg-played-v1';
+  var played = null;
+  function loadPlayed() {
+    if (played) return played;
+    try { played = JSON.parse(localStorage.getItem(PLAYED_KEY) || '[]') || []; } catch (e) { played = []; }
+    return played;
+  }
+  function wasPlayed(k) { return loadPlayed().indexOf(k) >= 0; }
+  function markPlayed(k) {
+    var a = loadPlayed();
+    if (a.indexOf(k) >= 0) return;
+    a.push(k);
+    if (a.length > 500) a.splice(0, a.length - 500);
+    try { localStorage.setItem(PLAYED_KEY, JSON.stringify(a)); } catch (e) { /* только в памяти */ }
+  }
+
+  /* событие настоящее, если: входящее сообщение, ещё не показывалось, свежее (по времени сообщения)
+     или, если времени нет, появилось в открытом чате отдельно, а не при загрузке истории */
+  function eligible(isIn, wasShown, ts, live, nowSec) {
+    if (!isIn || wasShown) return false;
+    if (isFinite(ts)) return (nowSec - ts) < 180;
+    return !!live;
+  }
+
+  function peerKey() {
+    var c = document.querySelector('.chat.active');
+    var id = c && c.dataset && (c.dataset.peerId || c.dataset.peerid);
+    return String(id || peerName() || 'chat');
+  }
+
+  function senderName(b) {
+    var n = b && b.querySelector('.name .peer-title');
+    if (n && n.textContent.trim()) return n.textContent.trim();
+    return peerName();
+  }
+
+  /* ---------- плавная прокрутка при появлении карточки ---------- */
+  function scrollerOf(node) {
+    var q = node && node.parentElement;
+    while (q && q !== document.body) {
+      var oy = window.getComputedStyle(q).overflowY;
+      if (oy === 'auto' || oy === 'scroll') return q;
+      q = q.parentElement;
+    }
+    return null;
+  }
+
+  /* если читатель был внизу — мягко докручиваем; если читает выше — позицию не трогаем */
+  function keepScroll(node, mutate) {
+    var sc = scrollerOf(node);
+    if (!sc) { mutate(); return; }
+    var distBefore = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+    var above = node.getBoundingClientRect().bottom <= sc.getBoundingClientRect().top + 1;
+    var h0 = node.offsetHeight;
+    mutate();
+    var delta = node.offsetHeight - h0;
+    if (distBefore < 160) {
+      requestAnimationFrame(function () {
+        try { sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' }); } catch (e) { sc.scrollTop = sc.scrollHeight; }
+      });
+    } else if (above && delta) {
+      sc.scrollTop += delta;
+    }
+  }
+
+  /* ---------- конфетти ---------- */
+  function startConfetti(canvas, colors) {
+    var ctx = canvas.getContext('2d');
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var W = window.innerWidth, H = window.innerHeight, raf = 0, last = 0, stopped = false;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    var N = W < 600 ? 120 : 190, grav = H * 1.5, parts = [], i;
+    for (i = 0; i < N; i++) {
+      var side = i % 3;
+      var ox = side === 0 ? W * 0.06 : side === 1 ? W * 0.94 : W * (0.35 + Math.random() * 0.3);
+      var dev = (side === 0 ? 0.5 : side === 1 ? -0.5 : 0) + (Math.random() - 0.5) * (side === 2 ? 1.2 : 0.8);
+      var reach = H * (0.45 + Math.random() * 0.5);
+      var vy = -Math.sqrt(2 * grav * reach) * 1.12;
+      var w = 6 + Math.random() * 7;
+      parts.push({
+        x: ox, y: H + 8, vy: vy, vx: -vy * Math.tan(dev) * (0.6 + Math.random() * 0.5),
+        w: w, h: w * (0.5 + Math.random() * 0.6), rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 10,
+        wob: Math.random() * 6.28, wv: 4 + Math.random() * 6, age: 0, life: 2.6 + Math.random() * 1.2,
+        color: colors[Math.floor(Math.random() * colors.length)], round: Math.random() < 0.2
+      });
+    }
+    function frame(ts) {
+      if (stopped) return;
+      var dt = last ? Math.min(0.034, (ts - last) / 1000) : 0.016;
+      last = ts;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      var alive = 0;
+      parts.forEach(function (q) {
+        q.age += dt;
+        if (q.age >= q.life) return;
+        alive++;
+        q.vy += grav * dt;
+        q.vx *= Math.pow(0.3, dt);
+        q.vy *= Math.pow(0.88, dt);
+        q.x += q.vx * dt;
+        q.y += q.vy * dt;
+        q.rot += q.vr * dt;
+        q.wob += q.wv * dt;
+        ctx.save();
+        ctx.translate(q.x, q.y);
+        ctx.rotate(q.rot);
+        ctx.scale(1, Math.cos(q.wob));
+        ctx.globalAlpha = Math.max(0, Math.min(1, (q.life - q.age) / 0.7));
+        ctx.fillStyle = q.color;
+        if (q.round) { ctx.beginPath(); ctx.arc(0, 0, q.w / 2, 0, 6.2832); ctx.fill(); }
+        else ctx.fillRect(-q.w / 2, -q.h / 2, q.w, q.h);
+        ctx.restore();
+      });
+      if (alive) raf = requestAnimationFrame(frame);
+      else ctx.clearRect(0, 0, W, H);
+    }
+    raf = requestAnimationFrame(frame);
+    return { stop: function () { stopped = true; cancelAnimationFrame(raf); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); } };
+  }
+
+  /* ---------- анимация получения: конфетти + оригинальная TGS-анимация ---------- */
+  var rcvQueue = [], rcvBusy = false;
+
+  function queueReceive(it) {
+    if (rcvQueue.length < 3) rcvQueue.push(it);
+    if (!rcvBusy) nextReceive();
+  }
+  function nextReceive() {
+    var it = rcvQueue.shift();
+    if (!it) { rcvBusy = false; return; }
+    rcvBusy = true;
+    playReceive(it).then(function () { setTimeout(nextReceive, 300); }, function () { setTimeout(nextReceive, 0); });
+  }
+
+  /* если вкладка скрыта — ждём, пока её откроют (не дольше ms) */
+  function whenVisible(ms) {
+    return new Promise(function (res) {
+      if (!document.hidden) { res(true); return; }
+      var t = setTimeout(function () { document.removeEventListener('visibilitychange', f); res(false); }, ms);
+      function f() {
+        if (document.hidden) return;
+        clearTimeout(t);
+        document.removeEventListener('visibilitychange', f);
+        res(true);
+      }
+      document.addEventListener('visibilitychange', f);
+    });
+  }
+
+  function playReceive(it) {
+    return whenVisible(20000).then(function (vis) {
+      if (!vis) return;
+      return new Promise(function (resolve) {
+        var g = it.g, v = it.v;
+        var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        var size = Math.max(170, Math.min(300, Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.6)));
+        var ov = document.createElement('div');
+        ov.className = 'dg-rcv';
+        ov.innerHTML = '<canvas class="dg-conf"></canvas>' +
+          '<div class="dg-rcv-glow" style="background:radial-gradient(circle,' + v.bd[1] + ' 0%,transparent 68%)"></div>' +
+          '<div class="dg-rcv-box" style="width:' + size + 'px;height:' + size + 'px">' + modelSVG(g, v) + '</div>' +
+          '<div class="dg-rcv-cap">' + g.name + ' #' + fmt(it.num) + '</div>';
+        document.body.appendChild(ov);
+        mountLotties(ov);
+        var conf = null, done = false, tEnd = 0;
+        function finish() {
+          if (done) return;
+          done = true;
+          clearTimeout(tEnd);
+          ov.classList.remove('on');
+          ov.classList.add('out');
+          setTimeout(function () {
+            if (conf) conf.stop();
+            destroyLotties(ov);
+            if (ov.parentNode) ov.parentNode.removeChild(ov);
+            resolve();
+          }, 500);
+        }
+        ov.addEventListener('click', finish);
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            ov.classList.add('on');
+            if (!reduce) {
+              setTimeout(function () {
+                if (done) return;
+                conf = startConfetti(ov.querySelector('.dg-conf'), [v.bd[1], v.bd[2], '#ffd54a', '#ffffff', '#ff6b8b', '#4fc3f7', '#9be85a']);
+              }, 90);
+            }
+          });
+        });
+        tEnd = setTimeout(finish, reduce ? 2200 : 3800);
+      });
+    });
+  }
+
+  function processMessage(el, live) {
     if (el.getAttribute('data-dg-done')) return;
     var m = RE.exec(textOf(el));
     if (!m) return;
-    var g = byName(m[1].trim());
-    if (!g) return;
-    var num = parseInt(m[2], 10);
-    var given = parseTail(m[3]);
+    var name = m[1].trim(), num = parseInt(m[2], 10), given = parseTail(m[3]);
 
     el.setAttribute('data-dg-done', '1');
     var b = el.closest ? el.closest('.bubble') : null;
     var isOut = !!(b && b.classList.contains('is-out'));
+    var isIn = !!(b && b.classList.contains('is-in'));
+    var mid = b && b.dataset ? b.dataset.mid : '';
+    var ts = b && b.dataset ? parseInt(b.dataset.timestamp, 10) : NaN;
 
-    Promise.all([ensureBase(), ensureGift(g)]).catch(function () { /* покажем то, что есть */ }).then(function () {
-      if (!el.isConnected) { el.removeAttribute('data-dg-done'); return; }
-      if (b) b.classList.add('dg-bubble');
+    ensureBase().catch(function () { /* работаем с тем, что есть */ }).then(function () {
+      var g = byName(name);
+      if (!g) { el.setAttribute('data-dg-done', 'skip'); return; }
+      return ensureDeep(g).catch(function () { /* ok */ }).then(function () {
+        if (!el.isConnected) { el.removeAttribute('data-dg-done'); return; }
+        var sender = isIn ? senderName(b) : '';
+        var card;
+        keepScroll(b || el, function () {
+          if (b) b.classList.add('dg-bubble');
+          Array.prototype.slice.call(el.childNodes).forEach(function (node) {
+            if (node.nodeType === 3) node.parentNode.removeChild(node);
+            else if (node.nodeType === 1 && !(node.classList && node.classList.contains('time'))) node.style.display = 'none';
+          });
+          var wrap = document.createElement('div');
+          wrap.innerHTML = chatCardHTML(g, num, isOut, given, sender);
+          var svc = wrap.firstChild;
+          card = wrap.lastChild;
+          card.addEventListener('click', function (e) {
+            e.stopPropagation();
+            showDetail(g, num, false, given);
+          });
+          tilt(card);
+          el.insertBefore(card, el.firstChild);
+          el.insertBefore(svc, el.firstChild);
+          mountLotties(el);
+        });
 
-      Array.prototype.slice.call(el.childNodes).forEach(function (node) {
-        if (node.nodeType === 3) node.parentNode.removeChild(node);
-        else if (node.nodeType === 1 && !(node.classList && node.classList.contains('time'))) node.style.display = 'none';
+        /* событие получения: один раз на подарок, только для настоящего нового сообщения */
+        var key = peerKey() + ':' + (mid || (g.id + '#' + num));
+        var go = eligible(isIn, wasPlayed(key), ts, live, Date.now() / 1000);
+        markPlayed(key);
+        if (go) {
+          var v = variant(g, num, given);
+          setTimeout(function () { queueReceive({ g: g, v: v, num: num }); }, 350);
+        }
       });
-
-      var wrap = document.createElement('div');
-      wrap.innerHTML = chatCardHTML(g, num, isOut, given);
-      var svc = wrap.firstChild, card = wrap.lastChild;
-      card.addEventListener('click', function (e) {
-        e.stopPropagation();
-        showDetail(g, num, false, given);
-      });
-      tilt(card);
-      el.insertBefore(card, el.firstChild);
-      el.insertBefore(svc, el.firstChild);
-      mountLotties(el);
     });
   }
 
@@ -817,7 +1180,9 @@
     dlg.innerHTML = '<div class="dg-head"><span>' + title + '</span><button class="dg-hx">✕</button></div>' +
       '<div class="dg-note" style="padding:28px 16px">Загрузка…</div>';
     dlg.querySelector('.dg-hx').onclick = closeSheet;
-    Promise.all(GIFTS.map(function (g) { return ensureGift(g); })).catch(function () { /* ok */ }).then(function () {
+    ensureBase().catch(function () { /* ok */ }).then(function () {
+      return Promise.all(GIFTS.map(function (g) { return ensureGift(g); }));
+    }).catch(function () { /* ok */ }).then(function () {
       if (!overlay || overlay.firstChild !== dlg) return;
       renderCatalog(dlg, title);
     });
@@ -832,12 +1197,16 @@
         '<div class="dg-cell-name">' + g.name + '</div><div class="dg-cell-price">★ ' + fmt(g.price) + '</div></div>';
     });
     dlg.innerHTML = html + '</div>';
+    Array.prototype.forEach.call(dlg.querySelectorAll('.dg-lottie'), function (x) { x.setAttribute('data-lazy', '1'); });
     mountLotties(dlg);
     if (!checked) { checked = true; checkAll(); }
     dlg.querySelector('.dg-hx').onclick = closeSheet;
     Array.prototype.forEach.call(dlg.querySelectorAll('.dg-cell'), function (c) {
       c.onclick = function () {
-        showDetail(GIFTS[+c.getAttribute('data-i')], Math.floor(Math.random() * 9999) + 1, true);
+        var gg = GIFTS[+c.getAttribute('data-i')];
+        ensureDeep(gg).catch(function () { /* ok */ }).then(function () {
+          showDetail(gg, Math.floor(Math.random() * 9999) + 1, true);
+        });
       };
     });
   }
@@ -966,10 +1335,17 @@
 
   /* ---------- наблюдатель ---------- */
   var scanTimer = null;
+  var startedAt = Date.now(), lastBulk = Date.now();
   function scan() {
     scanTimer = null;
+    /* новые пузыри: если их много сразу — это загрузка истории, а не новое сообщение */
+    var fresh = document.querySelectorAll('.bubble:not([data-dg-seen])');
+    for (var j = 0; j < fresh.length; j++) fresh[j].setAttribute('data-dg-seen', '1');
+    if (fresh.length > 3) lastBulk = Date.now();
+    var live = fresh.length <= 3 && Date.now() - lastBulk > 1200 && Date.now() - startedAt > 2500;
+
     var list = document.querySelectorAll('.bubble .message:not([data-dg-done])');
-    for (var i = 0; i < list.length; i++) processMessage(list[i]);
+    for (var i = 0; i < list.length; i++) processMessage(list[i], live);
     injectMenu();
     injectProfile();
   }
@@ -983,6 +1359,6 @@
   window.demoGifts = {
     open: showCatalog,
     check: checkAll,
-    _t: { parseModels: parseModels, walkColors: walkColors, parseTail: parseTail, RE: RE, lookFor: lookFor, variant: variant, GIFTS: GIFTS }
+    _t: { addList: addList, eligible: eligible, markPlayed: markPlayed, wasPlayed: wasPlayed, walkList: walkList, parseModels: parseModels, walkColors: walkColors, parseTail: parseTail, RE: RE, lookFor: lookFor, variant: variant, GIFTS: GIFTS }
   };
 })();
