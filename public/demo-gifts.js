@@ -117,7 +117,8 @@
     ['Electric Purple', '#b794ff', '#4a2a9e'], ['Ocean', '#55d3e4', '#0c5c80'],
     ['Graphite', '#939aa3', '#2a2f35'], ['Rose', '#ffa3c8', '#ae2f6c'],
     ['Lime', '#bce24f', '#4a7813'], ['Sunset', '#ff9170', '#a52f48'],
-    ['Ice', '#bde8fd', '#3a77b4'], ['Mocha', '#b78f6c', '#58381f']
+    ['Ice', '#bde8fd', '#3a77b4'], ['Mocha', '#b78f6c', '#58381f'],
+    ['Black', '#363738', '#000000'], ['Onyx Black', '#464849', '#0e0f10']
   ];
 
   /* анимированные подарки: файлы TGS берутся из репозитория ssamy2/TelegramGiftsAssests (tgs/by_name/<short>.tgs) */
@@ -214,7 +215,23 @@
     } catch (e) { /* хранилище недоступно: просто не запоминаем */ }
   }
   function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
-  function bdList() { return DISC.bds && DISC.bds.length >= 4 ? DISC.bds : BACKDROPS; }
+  /* все варианты фона без повторов; «Black» всегда среди них, наравне с остальными (по умолчанию не используется) */
+  var bdCache = null, bdCacheSrc = null;
+  function bdList() {
+    var src = DISC.bds && DISC.bds.length >= 4 ? DISC.bds : BACKDROPS;
+    if (bdCache && bdCacheSrc === src) return bdCache;
+    var seen = {}, out = [];
+    src.forEach(function (b) {
+      var k = String(b[0]).toLowerCase();
+      if (!seen[k]) { seen[k] = 1; out.push(b); }
+    });
+    if (!out.some(function (b) { return /black|onyx/i.test(b[0]); })) {
+      BACKDROPS.forEach(function (b) { if (b[0] === 'Black') out.push(b); });
+    }
+    bdCacheSrc = src;
+    bdCache = out;
+    return out;
+  }
   function modelNames(g) {
     return g.tgs ? (g.mods || []).map(function (m) { return m.name; }) : g.models.map(function (m) { return m[0]; });
   }
@@ -350,31 +367,9 @@
     '.dg-pimg img{position:absolute;filter:brightness(0) invert(1)}' +
     '.dg-miss{font-size:11px;text-align:center;color:#fff;opacity:.75;padding-top:42%}' +
 
-    /* каталог на чёрном фоне; сами подарки сохраняют свои NFT-фоны */
-    '.dg-dlg.dg-wide{background:#000;color:#fff}' +
-    '.dg-wide .dg-hx{color:#fff}' +
-    '.dg-wide .dg-note{color:#8e8e93}' +
-    '.dg-wide .dg-cell{background:#000;border:1px solid #1d1d20;border-radius:16px;padding:6px 6px 10px}' +
-    '.dg-wide .dg-cell-name{color:#fff}' +
-
-    /* получение подарка */
-    '.dg-rcv{position:fixed;left:0;top:0;right:0;bottom:0;z-index:10001;display:flex;flex-direction:column;align-items:center;' +
-    'justify-content:center;background:rgba(0,0,0,0);transition:background .45s ease;touch-action:none;' +
-    '-webkit-tap-highlight-color:transparent;overscroll-behavior:contain}' +
-    '.dg-rcv.on{background:rgba(0,0,0,.55)}' +
+    /* конфетти поверх интерфейса: не перехватывает нажатия и ничего не закрывает */
+    '.dg-rcv{position:fixed;left:0;top:0;width:100%;height:100%;z-index:10001;pointer-events:none;background:none}' +
     '.dg-conf{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}' +
-    '.dg-rcv-glow{position:absolute;left:50%;top:50%;width:90vmin;height:90vmin;margin:-45vmin 0 0 -45vmin;opacity:0;' +
-    'transform:scale(.6);transition:opacity .7s ease,transform .9s ease;pointer-events:none}' +
-    '.dg-rcv.on .dg-rcv-glow{opacity:.55;transform:scale(1)}' +
-    '.dg-rcv-box{position:relative;opacity:0;transform:scale(.45) translateY(24px);' +
-    'transition:transform .7s cubic-bezier(.2,1.25,.35,1),opacity .35s ease;filter:drop-shadow(0 12px 24px rgba(0,0,0,.45))}' +
-    '.dg-rcv.on .dg-rcv-box{opacity:1;transform:none}' +
-    '.dg-rcv.out .dg-rcv-box{opacity:0;transform:scale(1.08);transition:transform .45s ease,opacity .45s ease}' +
-    '.dg-rcv-cap{position:relative;margin-top:14px;color:#fff;font-weight:700;font-size:17px;text-align:center;opacity:0;' +
-    'transform:translateY(8px);transition:opacity .5s ease .25s,transform .5s ease .25s;text-shadow:0 1px 4px rgba(0,0,0,.5)}' +
-    '.dg-rcv.on .dg-rcv-cap{opacity:1;transform:none}' +
-    '.dg-rcv.out .dg-rcv-cap{opacity:0;transition:opacity .3s ease}' +
-    '.dg-rcv.out .dg-rcv-glow{opacity:0}' +
 
     /* пункт в профиле */
     '.dg-profile-btn{display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;padding:12px 16px;border:0;' +
@@ -943,55 +938,113 @@
   }
 
   /* ---------- плавная прокрутка при появлении карточки ---------- */
+  var lastScroll = null;
+
+  /* контейнер сообщений: ближайший родитель, который действительно прокручивается (не страница) */
   function scrollerOf(node) {
-    var q = node && node.parentElement;
-    while (q && q !== document.body) {
+    var q = node && node.parentElement, fallback = null;
+    while (q && q !== document.body && q !== document.documentElement) {
       var oy = window.getComputedStyle(q).overflowY;
-      if (oy === 'auto' || oy === 'scroll') return q;
+      var styled = oy === 'auto' || oy === 'scroll' || oy === 'overlay' || /(^|\s)scrollable(\s|$)/.test(q.className || '');
+      if (styled) {
+        if (q.scrollHeight > q.clientHeight + 1) return q;
+        if (!fallback) fallback = q;
+      }
       q = q.parentElement;
+    }
+    return fallback;
+  }
+
+  /* плавно доводит контейнер, пока новое сообщение не станет видно целиком; уступает, если пользователь начал листать сам */
+  function revealNode(sc, node) {
+    var t0 = Date.now(), cancelled = false, evs = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    function cancel() { cancelled = true; }
+    evs.forEach(function (ev) { sc.addEventListener(ev, cancel, { passive: true }); });
+    function end() { evs.forEach(function (ev) { sc.removeEventListener(ev, cancel); }); }
+    function step() {
+      if (cancelled || !node.isConnected || Date.now() - t0 > 1600) { end(); return; }
+      var r = node.getBoundingClientRect(), s = sc.getBoundingClientRect();
+      var need = r.bottom - s.bottom + 12;
+      if (need > 1) {
+        var y = sc.scrollTop + need;
+        try { sc.scrollTo({ top: y, behavior: 'smooth' }); } catch (e) { sc.scrollTop = y; }
+      }
+      setTimeout(step, 300);
+    }
+    requestAnimationFrame(step);
+  }
+
+  /* первый видимый пузырь (кроме node): по нему возвращаем позицию чтения, если высота изменилась выше экрана */
+  function firstVisibleBubble(sc, node) {
+    var top = sc.getBoundingClientRect().top, list = sc.querySelectorAll('.bubble'), i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i] === node || node.contains(list[i])) continue;
+      if (list[i].getBoundingClientRect().bottom > top + 1) return list[i];
     }
     return null;
   }
 
-  /* если читатель был внизу — мягко докручиваем; если читает выше — позицию не трогаем */
+  /* mutate() меняет содержимое сообщения; после обновления DOM учитываем реальную высоту:
+     внизу чата — плавно прокручиваем к сообщению, над экраном — удерживаем позицию, читаете выше — не трогаем */
   function keepScroll(node, mutate) {
     var sc = scrollerOf(node);
-    if (!sc) { mutate(); return; }
+    if (!sc) { mutate(); lastScroll = { scroller: null, action: 'none' }; return; }
     var distBefore = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
     var above = node.getBoundingClientRect().bottom <= sc.getBoundingClientRect().top + 1;
     var h0 = node.offsetHeight;
+    var anchor = above ? firstVisibleBubble(sc, node) : null;
+    var topBefore = anchor ? anchor.getBoundingClientRect().top : 0;
     mutate();
     var delta = node.offsetHeight - h0;
-    if (distBefore < 160) {
-      requestAnimationFrame(function () {
-        try { sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' }); } catch (e) { sc.scrollTop = sc.scrollHeight; }
-      });
-    } else if (above && delta) {
-      sc.scrollTop += delta;
+    var action = 'none';
+    if (above) {
+      if (anchor && anchor.isConnected) {
+        var shift = anchor.getBoundingClientRect().top - topBefore;
+        if (Math.abs(shift) > 1) { sc.scrollTop += shift; action = 'anchor'; }
+      }
+    } else if (distBefore <= 160 + h0) {
+      revealNode(sc, node);
+      action = 'follow';
     }
+    lastScroll = {
+      scroller: sc.tagName.toLowerCase() + (sc.className ? '.' + String(sc.className).trim().split(/\s+/).join('.') : ''),
+      distBefore: Math.round(distBefore), delta: delta, action: action
+    };
   }
 
   /* ---------- конфетти ---------- */
-  function startConfetti(canvas, colors) {
+  var CONFETTI_COLORS = ['#ff5a5f', '#ffb800', '#3ddc84', '#2f9bff', '#b86bff', '#ff7ac6', '#ffe14d', '#ffffff'];
+
+  /* частицы взлетают снизу (из углов и по центру), разлетаются вверх и в стороны, вращаются и постепенно исчезают */
+  function startConfetti(canvas, colors, onDone) {
     var ctx = canvas.getContext('2d');
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     var W = window.innerWidth, H = window.innerHeight, raf = 0, last = 0, stopped = false;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
-    var N = W < 600 ? 120 : 190, grav = H * 1.5, parts = [], i;
+    var N = W < 600 ? 150 : 240, grav = H * 1.45, parts = [], i;
     for (i = 0; i < N; i++) {
-      var side = i % 3;
-      var ox = side === 0 ? W * 0.06 : side === 1 ? W * 0.94 : W * (0.35 + Math.random() * 0.3);
-      var dev = (side === 0 ? 0.5 : side === 1 ? -0.5 : 0) + (Math.random() - 0.5) * (side === 2 ? 1.2 : 0.8);
-      var reach = H * (0.45 + Math.random() * 0.5);
+      var src = i % 3;
+      var ox = src === 0 ? W * 0.04 : src === 1 ? W * 0.96 : W * (0.3 + Math.random() * 0.4);
+      var dev = (src === 0 ? 0.55 : src === 1 ? -0.55 : 0) + (Math.random() - 0.5) * (src === 2 ? 1.5 : 0.9);
+      var reach = H * (0.35 + Math.random() * 0.6);
       var vy = -Math.sqrt(2 * grav * reach) * 1.12;
-      var w = 6 + Math.random() * 7;
+      var sz = 5 + Math.random() * 8, kind = Math.random();
       parts.push({
-        x: ox, y: H + 8, vy: vy, vx: -vy * Math.tan(dev) * (0.6 + Math.random() * 0.5),
-        w: w, h: w * (0.5 + Math.random() * 0.6), rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 10,
-        wob: Math.random() * 6.28, wv: 4 + Math.random() * 6, age: 0, life: 2.6 + Math.random() * 1.2,
-        color: colors[Math.floor(Math.random() * colors.length)], round: Math.random() < 0.2
+        delay: Math.random() * 0.35, x: ox, y: H + 10, vy: vy, vx: -vy * Math.tan(dev) * (0.6 + Math.random() * 0.5),
+        w: kind < 0.2 ? sz * 0.55 : sz, h: kind < 0.2 ? sz * 1.8 : sz * (0.5 + Math.random() * 0.6),
+        rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 12, wob: Math.random() * 6.28, wv: 4 + Math.random() * 7,
+        age: 0, life: 2.4 + Math.random() * 1.2, round: kind > 0.8,
+        color: colors[Math.floor(Math.random() * colors.length)]
       });
+    }
+    function finish() {
+      if (stopped) return;
+      stopped = true;
+      cancelAnimationFrame(raf);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (onDone) onDone();
     }
     function frame(ts) {
       if (stopped) return;
@@ -1001,6 +1054,7 @@
       ctx.clearRect(0, 0, W, H);
       var alive = 0;
       parts.forEach(function (q) {
+        if (q.delay > 0) { q.delay -= dt; alive++; return; }
         q.age += dt;
         if (q.age >= q.life) return;
         alive++;
@@ -1015,20 +1069,20 @@
         ctx.translate(q.x, q.y);
         ctx.rotate(q.rot);
         ctx.scale(1, Math.cos(q.wob));
-        ctx.globalAlpha = Math.max(0, Math.min(1, (q.life - q.age) / 0.7));
+        ctx.globalAlpha = Math.max(0, Math.min(1, (q.life - q.age) / 0.8));
         ctx.fillStyle = q.color;
         if (q.round) { ctx.beginPath(); ctx.arc(0, 0, q.w / 2, 0, 6.2832); ctx.fill(); }
         else ctx.fillRect(-q.w / 2, -q.h / 2, q.w, q.h);
         ctx.restore();
       });
       if (alive) raf = requestAnimationFrame(frame);
-      else ctx.clearRect(0, 0, W, H);
+      else finish();
     }
     raf = requestAnimationFrame(frame);
-    return { stop: function () { stopped = true; cancelAnimationFrame(raf); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); } };
+    return { stop: finish };
   }
 
-  /* ---------- анимация получения: конфетти + оригинальная TGS-анимация ---------- */
+  /* ---------- получение подарка: только конфетти поверх чата (сам подарок виден в сообщении) ---------- */
   var rcvQueue = [], rcvBusy = false;
 
   function queueReceive(it) {
@@ -1039,7 +1093,7 @@
     var it = rcvQueue.shift();
     if (!it) { rcvBusy = false; return; }
     rcvBusy = true;
-    playReceive(it).then(function () { setTimeout(nextReceive, 300); }, function () { setTimeout(nextReceive, 0); });
+    playReceive(it).then(function () { setTimeout(nextReceive, 200); }, function () { setTimeout(nextReceive, 0); });
   }
 
   /* если вкладка скрыта — ждём, пока её откроют (не дольше ms) */
@@ -1060,45 +1114,22 @@
   function playReceive(it) {
     return whenVisible(20000).then(function (vis) {
       if (!vis) return;
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       return new Promise(function (resolve) {
-        var g = it.g, v = it.v;
-        var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-        var size = Math.max(170, Math.min(300, Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.6)));
         var ov = document.createElement('div');
         ov.className = 'dg-rcv';
-        ov.innerHTML = '<canvas class="dg-conf"></canvas>' +
-          '<div class="dg-rcv-glow" style="background:radial-gradient(circle,' + v.bd[1] + ' 0%,transparent 68%)"></div>' +
-          '<div class="dg-rcv-box" style="width:' + size + 'px;height:' + size + 'px">' + modelSVG(g, v) + '</div>' +
-          '<div class="dg-rcv-cap">' + g.name + ' #' + fmt(it.num) + '</div>';
+        ov.innerHTML = '<canvas class="dg-conf"></canvas>';
         document.body.appendChild(ov);
-        mountLotties(ov);
-        var conf = null, done = false, tEnd = 0;
-        function finish() {
-          if (done) return;
-          done = true;
-          clearTimeout(tEnd);
-          ov.classList.remove('on');
-          ov.classList.add('out');
-          setTimeout(function () {
-            if (conf) conf.stop();
-            destroyLotties(ov);
-            if (ov.parentNode) ov.parentNode.removeChild(ov);
-            resolve();
-          }, 500);
+        var conf = null, ended = false;
+        function cleanup() {
+          if (ended) return;
+          ended = true;
+          clearTimeout(guard);
+          if (ov.parentNode) ov.parentNode.removeChild(ov);
+          resolve();
         }
-        ov.addEventListener('click', finish);
-        requestAnimationFrame(function () {
-          requestAnimationFrame(function () {
-            ov.classList.add('on');
-            if (!reduce) {
-              setTimeout(function () {
-                if (done) return;
-                conf = startConfetti(ov.querySelector('.dg-conf'), [v.bd[1], v.bd[2], '#ffd54a', '#ffffff', '#ff6b8b', '#4fc3f7', '#9be85a']);
-              }, 90);
-            }
-          });
-        });
-        tEnd = setTimeout(finish, reduce ? 2200 : 3800);
+        var guard = setTimeout(function () { if (conf) conf.stop(); cleanup(); }, 7000);
+        conf = startConfetti(ov.querySelector('.dg-conf'), CONFETTI_COLORS.concat([it.v.bd[1]]), cleanup);
       });
     });
   }
@@ -1359,6 +1390,7 @@
   window.demoGifts = {
     open: showCatalog,
     check: checkAll,
-    _t: { addList: addList, eligible: eligible, markPlayed: markPlayed, wasPlayed: wasPlayed, walkList: walkList, parseModels: parseModels, walkColors: walkColors, parseTail: parseTail, RE: RE, lookFor: lookFor, variant: variant, GIFTS: GIFTS }
+    debug: function () { return lastScroll; },
+    _t: { bdList: bdList, addList: addList, eligible: eligible, markPlayed: markPlayed, wasPlayed: wasPlayed, walkList: walkList, parseModels: parseModels, walkColors: walkColors, parseTail: parseTail, RE: RE, lookFor: lookFor, variant: variant, GIFTS: GIFTS }
   };
 })();
