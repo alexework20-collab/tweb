@@ -955,23 +955,94 @@
     return fallback;
   }
 
-  /* плавно доводит контейнер, пока новое сообщение не станет видно целиком; уступает, если пользователь начал листать сам */
-  function revealNode(sc, node) {
-    var t0 = Date.now(), cancelled = false, evs = ['wheel', 'touchstart', 'mousedown', 'keydown'];
-    function cancel() { cancelled = true; }
-    evs.forEach(function (ev) { sc.addEventListener(ev, cancel, { passive: true }); });
-    function end() { evs.forEach(function (ev) { sc.removeEventListener(ev, cancel); }); }
-    function step() {
-      if (cancelled || !node.isConnected || Date.now() - t0 > 1600) { end(); return; }
-      var r = node.getBoundingClientRect(), s = sc.getBoundingClientRect();
-      var need = r.bottom - s.bottom + 12;
-      if (need > 1) {
-        var y = sc.scrollTop + need;
-        try { sc.scrollTo({ top: y, behavior: 'smooth' }); } catch (e) { sc.scrollTop = y; }
-      }
-      setTimeout(step, 300);
+  var lastReceive = null;
+  var follows = new WeakMap();
+  var USER_EVENTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+
+  function lastBubbleOf(sc) {
+    var l = sc.querySelectorAll('.bubble');
+    return l.length ? l[l.length - 1] : null;
+  }
+
+  /* до чего докручивать: если сообщение последнее — до самого низа контейнера,
+     иначе — до нижнего края сообщения; вверх никогда не прокручиваем */
+  function followTarget(sc, node) {
+    var max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    var lb = lastBubbleOf(sc);
+    if (!lb || lb === node || lb.contains(node) || node.contains(lb)) return max;
+    var need = node.getBoundingClientRect().bottom - sc.getBoundingClientRect().bottom + 12;
+    return Math.min(max, Math.max(sc.scrollTop, sc.scrollTop + need));
+  }
+
+  /* Единственная анимация прокрутки на контейнер. Каждый кадр пересчитывает цель по реальной высоте
+     (картинки, шрифты, анимации могут менять её после появления) и плавно движется к ней двумя связанными
+     пружинами (разгон и торможение без рывков). После достижения цели остаётся «на посту», пока в сообщении
+     есть незагруженные картинки или высота менялась меньше 3 с назад, и дожимает вниз при каждом изменении.
+     Любое действие пользователя (колесо, касание, мышь, клавиши) сразу отдаёт ему управление. */
+  function startFollow(sc, node) {
+    var cur = follows.get(sc);
+    if (cur) { cur.node = node; cur.changed = performance.now(); return; }
+    var c = { node: node, changed: performance.now() };
+    var prevBehavior = sc.style.scrollBehavior;
+    sc.style.scrollBehavior = 'auto';
+    var s1 = { x: sc.scrollTop, v: 0 }, s2 = { x: sc.scrollTop, v: 0 };
+    var W = 8, last = 0, t0 = performance.now(), lastH = sc.scrollHeight, stop = false;
+    function onUser() { stop = true; }
+    function bump() { c.changed = performance.now(); }
+    function pendingImages() {
+      var l = c.node.querySelectorAll('img'), k;
+      for (k = 0; k < l.length; k++) if (!l[k].complete) return true;
+      return false;
     }
-    requestAnimationFrame(step);
+    USER_EVENTS.forEach(function (ev) { sc.addEventListener(ev, onUser, { passive: true }); });
+    node.addEventListener('load', bump, true);
+    function finish() {
+      node.removeEventListener('load', bump, true);
+      USER_EVENTS.forEach(function (ev) { sc.removeEventListener(ev, onUser); });
+      sc.style.scrollBehavior = prevBehavior;
+      follows.delete(sc);
+    }
+    function spring(st, target, dt) {
+      st.v += (W * W * (target - st.x) - 2 * W * st.v) * dt;
+      st.x += st.v * dt;
+    }
+    function frame(ts) {
+      var now = performance.now();
+      if (stop || !c.node.isConnected || now - t0 > 15000) { finish(); return; }
+      var dt = last ? Math.min(0.034, (ts - last) / 1000) : 0.016;
+      last = ts;
+      if (sc.scrollHeight !== lastH) { lastH = sc.scrollHeight; c.changed = now; }
+      var target = followTarget(sc, c.node);
+      if (Math.abs(sc.scrollTop - s2.x) > 3) { s1.x = s2.x = sc.scrollTop; }   // кто-то сдвинул сам (например, мессенджер): продолжаем с текущего места
+      spring(s1, target, dt);
+      spring(s2, s1.x, dt);
+      sc.scrollTop = s2.x;
+      if (Math.abs(target - s2.x) < 1 && Math.abs(s2.v) < 10 && Math.abs(s1.v) < 10) {
+        if (Math.abs(sc.scrollTop - target) > 0.5) sc.scrollTop = target;
+        s1.x = s2.x = sc.scrollTop;
+        s1.v = s2.v = 0;
+        if (now - c.changed > 3000 && !pendingImages()) { finish(); return; }
+      }
+      requestAnimationFrame(frame);
+    }
+    follows.set(sc, c);
+    requestAnimationFrame(function () { requestAnimationFrame(frame); });   // старт — после обновления DOM и раскладки
+  }
+
+  /* если высота сообщения выросла позже (поздно загрузилась картинка, сменился шрифт), а читатель всё ещё
+     у последних сообщений — снова докручиваем. Следим 30 с после появления. */
+  function watchLate(sc, node) {
+    if (!window.ResizeObserver) return;
+    var h = node.offsetHeight, until = Date.now() + 30000;
+    var ro = new ResizeObserver(function () {
+      if (Date.now() > until || !node.isConnected) { ro.disconnect(); return; }
+      var nh = node.offsetHeight, d = nh - h;
+      h = nh;
+      if (d <= 0) return;
+      var dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+      if (dist - d <= 160) startFollow(sc, node);
+    });
+    ro.observe(node);
   }
 
   /* первый видимый пузырь (кроме node): по нему возвращаем позицию чтения, если высота изменилась выше экрана */
@@ -1003,7 +1074,8 @@
         if (Math.abs(shift) > 1) { sc.scrollTop += shift; action = 'anchor'; }
       }
     } else if (distBefore <= 160 + h0) {
-      revealNode(sc, node);
+      startFollow(sc, node);
+      watchLate(sc, node);
       action = 'follow';
     }
     lastScroll = {
@@ -1015,26 +1087,27 @@
   /* ---------- конфетти ---------- */
   var CONFETTI_COLORS = ['#ff5a5f', '#ffb800', '#3ddc84', '#2f9bff', '#b86bff', '#ff7ac6', '#ffe14d', '#ffffff'];
 
-  /* частицы взлетают снизу (из углов и по центру), разлетаются вверх и в стороны, вращаются и постепенно исчезают */
-  function startConfetti(canvas, colors, onDone) {
+  /* 80–110 частиц стартуют снизу области чата (из углов и по центру), разлетаются вверх, влево и вправо,
+     вращаются, у каждой своя скорость и траектория; через 2–3 с все исчезают и удаляются */
+  function startConfetti(canvas, colors, onDone, W, H) {
     var ctx = canvas.getContext('2d');
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
-    var W = window.innerWidth, H = window.innerHeight, raf = 0, last = 0, stopped = false;
+    var raf = 0, last = 0, stopped = false;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
-    var N = W < 600 ? 150 : 240, grav = H * 1.45, parts = [], i;
+    var N = 80 + Math.floor(Math.random() * 31), grav = H * 1.45, parts = [], i;
     for (i = 0; i < N; i++) {
       var src = i % 3;
       var ox = src === 0 ? W * 0.04 : src === 1 ? W * 0.96 : W * (0.3 + Math.random() * 0.4);
       var dev = (src === 0 ? 0.55 : src === 1 ? -0.55 : 0) + (Math.random() - 0.5) * (src === 2 ? 1.5 : 0.9);
-      var reach = H * (0.35 + Math.random() * 0.6);
+      var reach = H * (0.3 + Math.random() * 0.55);
       var vy = -Math.sqrt(2 * grav * reach) * 1.12;
-      var sz = 5 + Math.random() * 8, kind = Math.random();
+      var sz = 4 + Math.random() * 6, kind = Math.random();
       parts.push({
-        delay: Math.random() * 0.35, x: ox, y: H + 10, vy: vy, vx: -vy * Math.tan(dev) * (0.6 + Math.random() * 0.5),
+        delay: Math.random() * 0.3, x: ox, y: H + 8, vy: vy, vx: -vy * Math.tan(dev) * (0.6 + Math.random() * 0.5),
         w: kind < 0.2 ? sz * 0.55 : sz, h: kind < 0.2 ? sz * 1.8 : sz * (0.5 + Math.random() * 0.6),
         rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 12, wob: Math.random() * 6.28, wv: 4 + Math.random() * 7,
-        age: 0, life: 2.4 + Math.random() * 1.2, round: kind > 0.8,
+        age: 0, life: 1.7 + Math.random() * 0.8, round: kind > 0.8,
         color: colors[Math.floor(Math.random() * colors.length)]
       });
     }
@@ -1042,6 +1115,7 @@
       if (stopped) return;
       stopped = true;
       cancelAnimationFrame(raf);
+      parts.length = 0;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (onDone) onDone();
@@ -1069,7 +1143,7 @@
         ctx.translate(q.x, q.y);
         ctx.rotate(q.rot);
         ctx.scale(1, Math.cos(q.wob));
-        ctx.globalAlpha = Math.max(0, Math.min(1, (q.life - q.age) / 0.8));
+        ctx.globalAlpha = Math.max(0, Math.min(1, (q.life - q.age) / 0.7));
         ctx.fillStyle = q.color;
         if (q.round) { ctx.beginPath(); ctx.arc(0, 0, q.w / 2, 0, 6.2832); ctx.fill(); }
         else ctx.fillRect(-q.w / 2, -q.h / 2, q.w, q.h);
@@ -1079,10 +1153,10 @@
       else finish();
     }
     raf = requestAnimationFrame(frame);
-    return { stop: finish };
+    return { stop: finish, count: N };
   }
 
-  /* ---------- получение подарка: только конфетти поверх чата (сам подарок виден в сообщении) ---------- */
+  /* ---------- получение подарка: только конфетти поверх области чата (сам подарок виден в сообщении) ---------- */
   var rcvQueue = [], rcvBusy = false;
 
   function queueReceive(it) {
@@ -1111,25 +1185,34 @@
     });
   }
 
+  /* Конфетти показываются всегда, в том числе при включённом в системе «уменьшить движение»:
+     раньше из-за этой настройки эффект пропускался и пользователь его не видел. */
   function playReceive(it) {
     return whenVisible(20000).then(function (vis) {
-      if (!vis) return;
-      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (!vis) { if (lastReceive) lastReceive.result = 'вкладка скрыта'; return; }
       return new Promise(function (resolve) {
+        var r = it.host && it.host.isConnected ? it.host.getBoundingClientRect() : null;
+        if (!r || r.width < 120 || r.height < 120) r = { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
         var ov = document.createElement('div');
         ov.className = 'dg-rcv';
+        ov.style.left = r.left + 'px';
+        ov.style.top = r.top + 'px';
+        ov.style.width = r.width + 'px';
+        ov.style.height = r.height + 'px';
         ov.innerHTML = '<canvas class="dg-conf"></canvas>';
         document.body.appendChild(ov);
-        var conf = null, ended = false;
+        var t0 = performance.now(), ended = false, conf = null;
         function cleanup() {
           if (ended) return;
           ended = true;
           clearTimeout(guard);
           if (ov.parentNode) ov.parentNode.removeChild(ov);
+          if (lastReceive) { lastReceive.result = 'показано'; lastReceive.ms = Math.round(performance.now() - t0); }
           resolve();
         }
-        var guard = setTimeout(function () { if (conf) conf.stop(); cleanup(); }, 7000);
-        conf = startConfetti(ov.querySelector('.dg-conf'), CONFETTI_COLORS.concat([it.v.bd[1]]), cleanup);
+        var guard = setTimeout(function () { if (conf) conf.stop(); cleanup(); }, 5000);
+        conf = startConfetti(ov.querySelector('.dg-conf'), CONFETTI_COLORS.concat([it.v.bd[1]]), cleanup, r.width, r.height);
+        if (lastReceive) lastReceive.particles = conf.count;
       });
     });
   }
@@ -1154,6 +1237,9 @@
         if (!el.isConnected) { el.removeAttribute('data-dg-done'); return; }
         var sender = isIn ? senderName(b) : '';
         var card;
+        /* всё, что читает раскладку (имена, размеры), делаем до изменения DOM: иначе браузер пересчитает
+           страницу, пока сообщение временно пустое, и «срежет» прокрутку (особенно заметно в Safari) */
+        var html = chatCardHTML(g, num, isOut, given, sender);
         keepScroll(b || el, function () {
           if (b) b.classList.add('dg-bubble');
           Array.prototype.slice.call(el.childNodes).forEach(function (node) {
@@ -1161,7 +1247,7 @@
             else if (node.nodeType === 1 && !(node.classList && node.classList.contains('time'))) node.style.display = 'none';
           });
           var wrap = document.createElement('div');
-          wrap.innerHTML = chatCardHTML(g, num, isOut, given, sender);
+          wrap.innerHTML = html;
           var svc = wrap.firstChild;
           card = wrap.lastChild;
           card.addEventListener('click', function (e) {
@@ -1176,11 +1262,17 @@
 
         /* событие получения: один раз на подарок, только для настоящего нового сообщения */
         var key = peerKey() + ':' + (mid || (g.id + '#' + num));
-        var go = eligible(isIn, wasPlayed(key), ts, live, Date.now() / 1000);
+        var already = wasPlayed(key);
+        var go = eligible(isIn, already, ts, live, Date.now() / 1000);
         markPlayed(key);
+        lastReceive = {
+          key: key, isIn: isIn, ts: isFinite(ts) ? ts : null, age: isFinite(ts) ? Math.round(Date.now() / 1000 - ts) : null,
+          live: !!live, already: already, eligible: go, result: go ? 'ожидает' : 'не запускалось',
+          reducedMotion: !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        };
         if (go) {
-          var v = variant(g, num, given);
-          setTimeout(function () { queueReceive({ g: g, v: v, num: num }); }, 350);
+          var v = variant(g, num, given), host = scrollerOf(b || el);
+          setTimeout(function () { queueReceive({ g: g, v: v, num: num, host: host }); }, 350);
         }
       });
     });
@@ -1390,7 +1482,7 @@
   window.demoGifts = {
     open: showCatalog,
     check: checkAll,
-    debug: function () { return lastScroll; },
+    debug: function () { return Object.assign({}, lastScroll || {}, { receive: lastReceive }); },
     _t: { bdList: bdList, addList: addList, eligible: eligible, markPlayed: markPlayed, wasPlayed: wasPlayed, walkList: walkList, parseModels: parseModels, walkColors: walkColors, parseTail: parseTail, RE: RE, lookFor: lookFor, variant: variant, GIFTS: GIFTS }
   };
 })();
