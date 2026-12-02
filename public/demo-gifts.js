@@ -310,10 +310,14 @@
     '.bubble.dg-bubble .bubble-tail,.bubble.dg-bubble svg.bubble-tail{display:none!important}' +
     '.bubble.dg-bubble .message{padding:0!important;display:block!important;position:relative!important;min-width:0!important}' +
     '.bubble.dg-bubble .message .time{display:none!important}' +
+    /* всё, кроме нашей карточки, скрыто: даже если мессенджер перерисует текст сообщения, «код» не мелькнёт */
+    '.dg-msg{font-size:0!important;line-height:0!important}' +
+    '.dg-msg>*:not(.dg-gc):not(.dg-svc){display:none!important}' +
+    '.dg-msg>.dg-gc,.dg-msg>.dg-svc{line-height:normal}' +
     '.dg-svc{display:block;margin:4px auto 8px;width:fit-content;max-width:92%;padding:3px 12px;border-radius:14px;' +
     'background:rgba(0,0,0,.3);color:#fff;font-size:14px;line-height:1.35;text-align:center;' +
     'backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}' +
-    '.dg-gc{position:relative;width:226px;max-width:100%;margin:0 auto;border-radius:22px;overflow:hidden;color:#fff;' +
+    '.dg-gc{font-size:14px;position:relative;width:226px;max-width:100%;margin:0 auto;border-radius:22px;overflow:hidden;color:#fff;' +
     'text-align:center;padding:14px 12px 16px;cursor:pointer;user-select:none;-webkit-user-select:none;' +
     'box-shadow:0 0 0 4px rgba(255,255,255,.26);transition:transform .15s ease}' +
     '.dg-gc:before{content:"";position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;' +
@@ -394,6 +398,7 @@
   var MODIDX = null;
   var MODPARTIAL = false;
   var basePromise = null;
+  var baseReady = false;
   var tgsText = {};
   var scriptP = {};
   var checked = false;
@@ -599,6 +604,7 @@
       if (!(DISC.bds && DISC.bds.length)) { DISC.bds = r[0]; if (r[0].length) saveDisc(); }
       PATLIST = r[1].filter(function (x) { return /\.(webp|png|svg|jpe?g)$/i.test(x); });
       if (r[2]) { MODIDX = indexModels(r[2]); MODPARTIAL = !!r[2].partial; }
+      baseReady = true;
     });
     return basePromise;
   }
@@ -611,35 +617,51 @@
     g.pats = c.p.map(function (x) { return { name: x[0], path: x[1], url: cdn(x[1]) }; });
   }
 
-  /* все доступные разновидности модели подарка и подходящие узоры. deep: подробный поиск для одного подарка */
+  /* разбирает файлы моделей подарка и запоминает результат */
+  function finishGift(g, paths, failed) {
+    var dir = 'models/' + g.tgs, mods = parseModels(paths, dir);
+    if (!mods.length) {
+      var tp = 'tgs/by_name/' + g.tgs + '.tgs', wp = 'webp/by_name/' + g.tgs + '.webp';
+      mods = [{ name: 'Original', tp: tp, wp: wp, tgs: cdn(tp), webp: cdn(wp) }];
+    }
+    g.mods = mods;
+    g.pats = parsePatterns(g);
+    g._ready = true;
+    g._shallow = !!failed;
+    if (!failed) {
+      DISC.gifts[g.id] = {
+        m: g.mods.map(function (x) { return [x.name, x.tp || 0, x.wp || 0]; }),
+        p: g.pats.map(function (x) { return [x.name, x.path]; })
+      };
+      saveDisc();
+    }
+  }
+
+  /* Синхронная подготовка: если всё нужное уже в памяти, подарок готов сразу, без ожидания и без сети.
+     Возвращает false, если для этого подарка нужен сетевой запрос. deep: подробный поиск для одного подарка */
+  function tryPrepare(g, deep) {
+    if (!g.tgs) return true;
+    if (g._ready && !(deep && g._shallow)) return true;
+    if (!baseReady) return false;
+    var c = DISC.gifts[g.id];
+    if (c) { inflate(g, c); g._ready = true; g._shallow = false; return true; }
+    var have = MODIDX && MODIDX[g.tgs];
+    if (have && have.length) { finishGift(g, have, false); return true; }
+    if (MODIDX && !MODPARTIAL) { finishGift(g, [], false); return true; }
+    if (MODIDX && MODPARTIAL && !deep && !g.core) { finishGift(g, [], true); return true; }
+    return false;
+  }
+
+  /* все доступные разновидности модели подарка и подходящие узоры */
   function ensureGift(g, deep) {
     if (!g.tgs) return Promise.resolve();
     if (g._p && !(deep && g._shallow)) return g._p;
-    g._shallow = false;
     g._p = ensureBase().then(function () {
-      var c = DISC.gifts[g.id];
-      if (c) { inflate(g, c); return; }
-      var dir = 'models/' + g.tgs, have = MODIDX && MODIDX[g.tgs], src;
-      if (have && have.length) src = Promise.resolve({ paths: have, failed: false });
-      else if (MODIDX && !MODPARTIAL) src = Promise.resolve({ paths: [], failed: false });
-      else if (MODIDX && MODPARTIAL && !deep && !g.core) { g._shallow = true; src = Promise.resolve({ paths: [], failed: true }); }
-      else src = treeOf(dir).then(function (p) { return { paths: p, failed: false }; }, function () { return { paths: [], failed: true }; });
-      return src.then(function (r) {
-        var mods = parseModels(r.paths, dir);
-        if (!mods.length) {
-          var tp = 'tgs/by_name/' + g.tgs + '.tgs', wp = 'webp/by_name/' + g.tgs + '.webp';
-          mods = [{ name: 'Original', tp: tp, wp: wp, tgs: cdn(tp), webp: cdn(wp) }];
-        }
-        g.mods = mods;
-        g.pats = parsePatterns(g);
-        if (!r.failed) {
-          DISC.gifts[g.id] = {
-            m: g.mods.map(function (x) { return [x.name, x.tp || 0, x.wp || 0]; }),
-            p: g.pats.map(function (x) { return [x.name, x.path]; })
-          };
-          saveDisc();
-        }
-      });
+      if (tryPrepare(g, deep)) return;
+      return treeOf('models/' + g.tgs).then(
+        function (p) { finishGift(g, p, false); },
+        function () { finishGift(g, [], true); }
+      );
     });
     return g._p;
   }
@@ -862,18 +884,21 @@
 
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 
-  function chatCardHTML(g, num, isOut, given, sender) {
-    var v = variant(g, num, given);
+  /* g = null: заготовка того же размера, пока данные подарка не загрузились (код сообщения при этом не виден) */
+  function chatCardHTML(g, num, isOut, given, sender, skelName) {
+    var v = g ? variant(g, num, given)
+      : { bd: [(given && given.b) || '—', '#4a5568', '#1f2530'], m: [(given && given.m) || '—', '', ''], sym: ['✦', (given && given.p) || '—'] };
+    var gname = g ? g.name : skelName;
     var peer = peerName();
     var title = isOut ? (peer ? 'Подарок для ' + esc(peer) : 'Ваш подарок') : (peer ? 'Подарок от ' + esc(peer) : 'Вам подарок');
     var svc = isOut ? 'Вы отправили подарок'
       : (sender ? esc(sender) + ' отправил вам уникальный коллекционный подарок' : 'Вам отправили уникальный коллекционный подарок');
     return '<div class="dg-svc">' + svc + '</div>' +
-      '<div class="dg-gc" style="background:' + bgOf(v) + '">' + patV(v, 226, 330) +
+      '<div class="dg-gc' + (g ? '' : ' dg-skel') + '" style="background:' + bgOf(v) + '">' + patV(v, 226, 330) +
       '<div class="dg-ribw"><div class="dg-rib">подарок</div></div>' +
-      '<div class="dg-gc-model">' + modelSVG(g, v) + '</div>' +
+      '<div class="dg-gc-model">' + (g ? modelSVG(g, v) : '') + '</div>' +
       '<div class="dg-gc-title">' + title + '</div>' +
-      '<div class="dg-gc-sub">' + g.name + ' #' + num + '</div>' +
+      '<div class="dg-gc-sub">' + esc(gname) + ' #' + num + '</div>' +
       '<div class="dg-gc-rows"><div><span>Модель</span><b>' + v.m[0] + '</b></div>' +
       '<div><span>Фон</span><b>' + v.bd[0] + '</b></div>' +
       '<div><span>Узор</span><b>' + v.sym[1] + '</b></div></div>' +
@@ -983,9 +1008,16 @@
     var cur = follows.get(sc);
     if (cur) { cur.node = node; cur.changed = performance.now(); return; }
     var c = { node: node, changed: performance.now() };
-    var prevBehavior = sc.style.scrollBehavior;
-    sc.style.scrollBehavior = 'auto';
     var s1 = { x: sc.scrollTop, v: 0 }, s2 = { x: sc.scrollTop, v: 0 };
+    var written = sc.scrollTop, quietUntil = 0;
+    /* запись позиции без CSS-«сглаживания» браузера, только на момент записи (чужую прокрутку не меняем) */
+    function write(y) {
+      var pb = sc.style.scrollBehavior;
+      sc.style.scrollBehavior = 'auto';
+      sc.scrollTop = y;
+      sc.style.scrollBehavior = pb;
+      written = sc.scrollTop;
+    }
     var W = 8, last = 0, t0 = performance.now(), lastH = sc.scrollHeight, stop = false;
     function onUser() { stop = true; }
     function bump() { c.changed = performance.now(); }
@@ -999,7 +1031,6 @@
     function finish() {
       node.removeEventListener('load', bump, true);
       USER_EVENTS.forEach(function (ev) { sc.removeEventListener(ev, onUser); });
-      sc.style.scrollBehavior = prevBehavior;
       follows.delete(sc);
     }
     function spring(st, target, dt) {
@@ -1013,12 +1044,19 @@
       last = ts;
       if (sc.scrollHeight !== lastH) { lastH = sc.scrollHeight; c.changed = now; }
       var target = followTarget(sc, c.node);
-      if (Math.abs(sc.scrollTop - s2.x) > 3) { s1.x = s2.x = sc.scrollTop; }   // кто-то сдвинул сам (например, мессенджер): продолжаем с текущего места
+      /* если позицию двигает кто-то другой (например, собственная анимация мессенджера) — не вмешиваемся,
+         пока он не закончит, и продолжаем с того места, где он остановился: две прокрутки не конфликтуют */
+      if (Math.abs(sc.scrollTop - written) > 1.5) quietUntil = now + 220;
+      if (now < quietUntil) {
+        s1.x = s2.x = sc.scrollTop; s1.v = s2.v = 0; written = sc.scrollTop;
+        requestAnimationFrame(frame);
+        return;
+      }
       spring(s1, target, dt);
       spring(s2, s1.x, dt);
-      sc.scrollTop = s2.x;
+      write(s2.x);
       if (Math.abs(target - s2.x) < 1 && Math.abs(s2.v) < 10 && Math.abs(s1.v) < 10) {
-        if (Math.abs(sc.scrollTop - target) > 0.5) sc.scrollTop = target;
+        if (Math.abs(sc.scrollTop - target) > 0.5) write(target);
         s1.x = s2.x = sc.scrollTop;
         s1.v = s2.v = 0;
         if (now - c.changed > 3000 && !pendingImages()) { finish(); return; }
@@ -1027,6 +1065,26 @@
     }
     follows.set(sc, c);
     requestAnimationFrame(function () { requestAnimationFrame(frame); });   // старт — после обновления DOM и раскладки
+  }
+
+  /* Новое сообщение уже имеет окончательную высоту, поэтому мессенджер обычно сам прокручивает до нужного места.
+     Мы ждём, пока его прокрутка закончится (позиция неподвижна 0,2 с), и только если до конца всё ещё не хватает —
+     плавно досматриваем. Так двух прокруток одновременно не бывает. */
+  function settleFollow(sc, node) {
+    var t0 = performance.now(), lastTop = sc.scrollTop, lastMove = t0, user = false;
+    function onUser() { user = true; }
+    USER_EVENTS.forEach(function (ev) { sc.addEventListener(ev, onUser, { passive: true }); });
+    function end(check) {
+      USER_EVENTS.forEach(function (ev) { sc.removeEventListener(ev, onUser); });
+      if (check && !user && node.isConnected && followTarget(sc, node) - sc.scrollTop > 2) startFollow(sc, node);
+    }
+    (function tick() {
+      var now = performance.now();
+      if (user || !node.isConnected) { end(false); return; }
+      if (sc.scrollTop !== lastTop) { lastTop = sc.scrollTop; lastMove = now; }
+      if (now - t0 > 4000 || (now - lastMove > 200 && now - t0 > 250)) { end(true); return; }
+      requestAnimationFrame(tick);
+    })();
   }
 
   /* если высота сообщения выросла позже (поздно загрузилась картинка, сменился шрифт), а читатель всё ещё
@@ -1074,7 +1132,7 @@
         if (Math.abs(shift) > 1) { sc.scrollTop += shift; action = 'anchor'; }
       }
     } else if (distBefore <= 160 + h0) {
-      startFollow(sc, node);
+      settleFollow(sc, node);
       watchLate(sc, node);
       action = 'follow';
     }
@@ -1217,63 +1275,107 @@
     });
   }
 
+  function noop() { /* ничего */ }
+
+  function hasCard(el) {
+    for (var i = 0; i < el.children.length; i++) if (el.children[i].classList.contains('dg-gc')) return true;
+    return false;
+  }
+  function removeOurs(el) {
+    Array.prototype.slice.call(el.children).forEach(function (c) {
+      if (c.classList.contains('dg-svc') || c.classList.contains('dg-gc')) { destroyLotties(c); el.removeChild(c); }
+    });
+  }
+
+  function buildHTML(ctx, g) {
+    var sender = ctx.isIn ? senderName(ctx.b) : '';
+    return chatCardHTML(g, ctx.num, ctx.isOut, ctx.given, sender, g ? null : ctx.name);
+  }
+
+  /* ставит карточку (или заготовку) на место текста сообщения. Всё, что читает раскладку, выполнено заранее
+     (в buildHTML), внутри изменения DOM чтений нет — иначе браузер «срежет» прокрутку. */
+  function placeCard(ctx, g, html, withScroll) {
+    var el = ctx.el, b = ctx.b;
+    function mutate() {
+      if (b) b.classList.add('dg-bubble');
+      el.classList.add('dg-msg');
+      removeOurs(el);
+      var wrap = document.createElement('div');
+      wrap.innerHTML = html;
+      var svc = wrap.firstChild, card = wrap.lastChild;
+      if (g) {
+        card.addEventListener('click', function (e) { e.stopPropagation(); showDetail(g, ctx.num, false, ctx.given); });
+        tilt(card);
+      }
+      el.insertBefore(card, el.firstChild);
+      el.insertBefore(svc, el.firstChild);
+      mountLotties(el);
+    }
+    if (withScroll) keepScroll(b || el, mutate); else mutate();
+  }
+
+  /* сообщение оказалось не подарком из каталога — возвращаем обычный текст */
+  function restore(ctx) {
+    ctx.el.setAttribute('data-dg-done', 'skip');
+    ctx.el.classList.remove('dg-msg');
+    if (ctx.b) ctx.b.classList.remove('dg-bubble');
+    removeOurs(ctx.el);
+  }
+
+  /* событие получения: один раз на подарок, только для настоящего нового входящего сообщения */
+  function maybeReceive(ctx, g) {
+    var key = peerKey() + ':' + (ctx.mid || (g.id + '#' + ctx.num));
+    var already = wasPlayed(key);
+    var go = eligible(ctx.isIn, already, ctx.ts, ctx.live, Date.now() / 1000);
+    markPlayed(key);
+    if (!(already && lastReceive && lastReceive.key === key)) {
+      lastReceive = {
+        key: key, isIn: ctx.isIn, ts: isFinite(ctx.ts) ? ctx.ts : null, age: isFinite(ctx.ts) ? Math.round(Date.now() / 1000 - ctx.ts) : null,
+        live: !!ctx.live, already: already, eligible: go, result: go ? 'ожидает' : 'не запускалось',
+        reducedMotion: !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+      };
+    }
+    if (go) {
+      var v = variant(g, ctx.num, ctx.given), host = scrollerOf(ctx.b || ctx.el);
+      setTimeout(function () { queueReceive({ g: g, v: v, num: ctx.num, host: host }); }, 350);
+    }
+  }
+
   function processMessage(el, live) {
-    if (el.getAttribute('data-dg-done')) return;
+    var done = el.getAttribute('data-dg-done');
+    if (done === 'skip') return;
+    if (done === '1') {
+      if (hasCard(el)) return;                 // уже оформлено
+      el.removeAttribute('data-dg-done');      // мессенджер перерисовал сообщение и карточка пропала — строим заново
+    }
     var m = RE.exec(textOf(el));
     if (!m) return;
-    var name = m[1].trim(), num = parseInt(m[2], 10), given = parseTail(m[3]);
-
     el.setAttribute('data-dg-done', '1');
     var b = el.closest ? el.closest('.bubble') : null;
-    var isOut = !!(b && b.classList.contains('is-out'));
-    var isIn = !!(b && b.classList.contains('is-in'));
-    var mid = b && b.dataset ? b.dataset.mid : '';
-    var ts = b && b.dataset ? parseInt(b.dataset.timestamp, 10) : NaN;
+    var ctx = {
+      el: el, b: b, name: m[1].trim(), num: parseInt(m[2], 10), given: parseTail(m[3]), live: live,
+      isOut: !!(b && b.classList.contains('is-out')), isIn: !!(b && b.classList.contains('is-in')),
+      mid: b && b.dataset ? b.dataset.mid : '', ts: b && b.dataset ? parseInt(b.dataset.timestamp, 10) : NaN
+    };
 
-    ensureBase().catch(function () { /* работаем с тем, что есть */ }).then(function () {
-      var g = byName(name);
-      if (!g) { el.setAttribute('data-dg-done', 'skip'); return; }
-      return ensureDeep(g).catch(function () { /* ok */ }).then(function () {
+    /* всё готово — сразу показываем подарок */
+    var g = byName(ctx.name);
+    if (g && baseReady && tryPrepare(g)) {
+      placeCard(ctx, g, buildHTML(ctx, g), true);
+      maybeReceive(ctx, g);
+      return;
+    }
+
+    /* данных ещё нет: код не показываем, сразу ставим заготовку того же размера (высота не меняется),
+       затем заменяем её готовым подарком */
+    placeCard(ctx, null, buildHTML(ctx, null), true);
+    ensureBase().catch(noop).then(function () {
+      var g2 = byName(ctx.name);
+      if (!g2) { restore(ctx); return; }
+      return ensureDeep(g2).catch(noop).then(function () {
         if (!el.isConnected) { el.removeAttribute('data-dg-done'); return; }
-        var sender = isIn ? senderName(b) : '';
-        var card;
-        /* всё, что читает раскладку (имена, размеры), делаем до изменения DOM: иначе браузер пересчитает
-           страницу, пока сообщение временно пустое, и «срежет» прокрутку (особенно заметно в Safari) */
-        var html = chatCardHTML(g, num, isOut, given, sender);
-        keepScroll(b || el, function () {
-          if (b) b.classList.add('dg-bubble');
-          Array.prototype.slice.call(el.childNodes).forEach(function (node) {
-            if (node.nodeType === 3) node.parentNode.removeChild(node);
-            else if (node.nodeType === 1 && !(node.classList && node.classList.contains('time'))) node.style.display = 'none';
-          });
-          var wrap = document.createElement('div');
-          wrap.innerHTML = html;
-          var svc = wrap.firstChild;
-          card = wrap.lastChild;
-          card.addEventListener('click', function (e) {
-            e.stopPropagation();
-            showDetail(g, num, false, given);
-          });
-          tilt(card);
-          el.insertBefore(card, el.firstChild);
-          el.insertBefore(svc, el.firstChild);
-          mountLotties(el);
-        });
-
-        /* событие получения: один раз на подарок, только для настоящего нового сообщения */
-        var key = peerKey() + ':' + (mid || (g.id + '#' + num));
-        var already = wasPlayed(key);
-        var go = eligible(isIn, already, ts, live, Date.now() / 1000);
-        markPlayed(key);
-        lastReceive = {
-          key: key, isIn: isIn, ts: isFinite(ts) ? ts : null, age: isFinite(ts) ? Math.round(Date.now() / 1000 - ts) : null,
-          live: !!live, already: already, eligible: go, result: go ? 'ожидает' : 'не запускалось',
-          reducedMotion: !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-        };
-        if (go) {
-          var v = variant(g, num, given), host = scrollerOf(b || el);
-          setTimeout(function () { queueReceive({ g: g, v: v, num: num, host: host }); }, 350);
-        }
+        placeCard(ctx, g2, buildHTML(ctx, g2), false);
+        maybeReceive(ctx, g2);
       });
     });
   }
@@ -1459,16 +1561,67 @@
   /* ---------- наблюдатель ---------- */
   var scanTimer = null;
   var startedAt = Date.now(), lastBulk = Date.now();
-  function scan() {
-    scanTimer = null;
-    /* новые пузыри: если их много сразу — это загрузка истории, а не новое сообщение */
+
+  /* помечает новые пузыри; много сразу — загрузка истории, а не новое сообщение */
+  function liveNow() {
     var fresh = document.querySelectorAll('.bubble:not([data-dg-seen])');
     for (var j = 0; j < fresh.length; j++) fresh[j].setAttribute('data-dg-seen', '1');
     if (fresh.length > 3) lastBulk = Date.now();
-    var live = fresh.length <= 3 && Date.now() - lastBulk > 1200 && Date.now() - startedAt > 2500;
+    return { n: fresh.length, live: fresh.length <= 3 && Date.now() - lastBulk > 1200 && Date.now() - startedAt > 2500 };
+  }
 
-    var list = document.querySelectorAll('.bubble .message:not([data-dg-done])');
-    for (var i = 0; i < list.length; i++) processMessage(list[i], live);
+  /* в списке чатов вместо служебного текста показываем «Подарок: Название» */
+  var PREV_RE = /(Подарок:\s*.+?)\s*#\d{1,6}(?:\s*·\s*[^·\n]+)*/i;
+  function cleanPreview(host) {
+    var w = document.createTreeWalker(host, NodeFilter.SHOW_TEXT), n, list = [];
+    while ((n = w.nextNode())) if (n.nodeValue.indexOf('Подарок:') >= 0) list.push(n);
+    list.forEach(function (t) {
+      var v = t.nodeValue.replace(PREV_RE, '$1');
+      if (v !== t.nodeValue) t.nodeValue = v;
+    });
+  }
+
+  /* Быстрый путь: срабатывает сразу после изменения DOM, до первой отрисовки. Сообщение-подарок заменяется
+     карточкой раньше, чем пользователь успеет увидеть «код», и мессенджер измеряет уже окончательную высоту. */
+  function fastScan(records) {
+    var msgs = [], prevs = [], i, j, r, n, host;
+    function add(list, el) { if (el && list.indexOf(el) < 0) list.push(el); }
+    for (i = 0; i < records.length; i++) {
+      r = records[i];
+      if (r.type === 'characterData') {
+        host = r.target.parentElement;
+        if (host && r.target.nodeValue.indexOf('Подарок:') >= 0) {
+          add(msgs, host.closest('.bubble .message'));
+          add(prevs, host.closest('.chatlist-chat, .dialog-subtitle'));
+        }
+        continue;
+      }
+      for (j = 0; j < r.addedNodes.length; j++) {
+        n = r.addedNodes[j];
+        host = n.nodeType === 1 ? n : n.parentElement;
+        if (!host) continue;
+        var txt = n.nodeType === 3 ? n.nodeValue : (n.textContent || '');
+        if (txt.indexOf('Подарок:') < 0) continue;
+        add(msgs, host.closest('.bubble .message'));
+        add(prevs, host.closest('.chatlist-chat, .dialog-subtitle'));
+        if (n.nodeType === 1) {
+          Array.prototype.forEach.call(n.querySelectorAll('.bubble .message'), function (x) { add(msgs, x); });
+          Array.prototype.forEach.call(n.querySelectorAll('.chatlist-chat, .dialog-subtitle'), function (x) { add(prevs, x); });
+        }
+      }
+    }
+    if (msgs.length) {
+      var st = liveNow();
+      msgs.forEach(function (el) { processMessage(el, st.n > 0 && st.live); });
+    }
+    prevs.forEach(cleanPreview);
+  }
+
+  function scan() {
+    scanTimer = null;
+    var st = liveNow();
+    var list = document.querySelectorAll('.bubble .message');
+    for (var i = 0; i < list.length; i++) processMessage(list[i], st.n > 0 && st.live);
     injectMenu();
     injectProfile();
   }
@@ -1476,13 +1629,21 @@
     if (scanTimer) return;
     scanTimer = setTimeout(scan, 150);
   }
-  new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
-  scheduleScan();
+  new MutationObserver(function (records) {
+    try { fastScan(records); } catch (e) { console.warn('[demo-gifts] ' + (e && e.message)); }
+    scheduleScan();
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  scan();   // сообщения, уже лежащие на странице, обрабатываем сразу, до первой отрисовки
+
+  /* данные подарков загружаем заранее, чтобы к приходу сообщения всё уже было готово */
+  ensureBase().then(function () {
+    return Promise.all(GIFTS.filter(function (g) { return g.core; }).map(function (g) { return ensureGift(g); }));
+  }).catch(noop);
 
   window.demoGifts = {
     open: showCatalog,
     check: checkAll,
     debug: function () { return Object.assign({}, lastScroll || {}, { receive: lastReceive }); },
-    _t: { bdList: bdList, addList: addList, eligible: eligible, markPlayed: markPlayed, wasPlayed: wasPlayed, walkList: walkList, parseModels: parseModels, walkColors: walkColors, parseTail: parseTail, RE: RE, lookFor: lookFor, variant: variant, GIFTS: GIFTS }
+    _t: { tryPrepare: tryPrepare, bdList: bdList, addList: addList, eligible: eligible, markPlayed: markPlayed, wasPlayed: wasPlayed, walkList: walkList, parseModels: parseModels, walkColors: walkColors, parseTail: parseTail, RE: RE, lookFor: lookFor, variant: variant, GIFTS: GIFTS }
   };
 })();
